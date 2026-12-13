@@ -287,6 +287,7 @@ fn park_orb<R: Runtime>(app: &AppHandle<R>) {
 #[cfg(target_os = "macos")]
 mod macos {
     use cocoa::base::{id, nil};
+    use cocoa::foundation::{NSPoint, NSRect};
     use objc::declare::ClassDecl;
     use objc::runtime::{Class, Object, Sel, BOOL, NO, YES};
     use tauri::{Manager, Runtime, Window};
@@ -450,6 +451,44 @@ mod macos {
             let ns = raw as *mut Object;
             let _: () = msg_send![ns, setAlphaValue: clamped];
         }
+    }
+
+    /// 非激活 NSPanel 不会抢走前台 App 焦点，点回原本就处于激活状态的外部应用时不会触发失焦事件；
+    /// 轮询全局鼠标按下边沿，点在展开后的浮窗矩形之外即通知前端收起成悬浮球。
+    pub fn watch_outside_clicks(app: tauri::AppHandle) {
+        std::thread::spawn(move || {
+            use objc::{class, msg_send, sel, sel_impl};
+            let mut was_down = false;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(45));
+                unsafe {
+                    let buttons: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
+                    let is_down = buttons != 0;
+                    if is_down && !was_down {
+                        if let Some(window) = app.get_window("floating") {
+                            if let Ok(raw) = window.ns_window() {
+                                if !raw.is_null() {
+                                    let ns = raw as *mut Object;
+                                    let visible: BOOL = msg_send![ns, isVisible];
+                                    let frame: NSRect = msg_send![ns, frame];
+                                    if visible == YES && frame.size.width > super::ORB_SIZE + 16.0 {
+                                        let pt: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+                                        let inside = pt.x >= frame.origin.x
+                                            && pt.x <= frame.origin.x + frame.size.width
+                                            && pt.y >= frame.origin.y
+                                            && pt.y <= frame.origin.y + frame.size.height;
+                                        if !inside {
+                                            let _ = window.emit("floating://outside-click", ());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    was_down = is_down;
+                }
+            }
+        });
     }
 
     extern "C" fn on_reopen(_: &Object, _: Sel, _: id, _: BOOL) -> BOOL {
@@ -688,6 +727,7 @@ fn main() {
             #[cfg(target_os = "macos")]
             {
                 macos::install_reopen(&handle);
+                macos::watch_outside_clicks(handle.clone());
                 if let Some(capture) = handle.get_window("quick-capture") {
                     macos::strip_chrome(&capture);
                 }

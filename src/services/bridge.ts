@@ -203,3 +203,9 @@ export async function onWindowFocus(handler: (focused: boolean) => void): Promis
   const { appWindow } = await windowApi()
   return appWindow.onFocusChanged(({ payload }) => handler(payload))
 }
+
+export async function onFloatingOutsideClick(handler: () => void): Promise<() => void> {
+  if (!inDesktop()) return () => undefined
+  const { listen } = await import('@tauri-apps/api/event')
+  return listen('floating://outside-click', handler)
+}

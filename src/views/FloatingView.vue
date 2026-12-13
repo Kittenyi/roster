@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { AppWindow, ChevronDown, Contrast, Lock, Minus, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { beginWindowDrag, inDesktop, onWindowFocus, orbCollapse, orbExpand, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
+import { beginWindowDrag, inDesktop, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
@@ -14,6 +14,7 @@ const opacityOpen = ref(false)
 const expandedSize = ref({ width: 320, height: 430 })
 let expanding = false
 let stopFocusWatch: (() => void) | null = null
+let stopOutsideWatch: (() => void) | null = null
 const shellStyle = computed(() => (inDesktop()
   ? { '--floating-opacity': store.prefs.floatingOpacity }
   : { '--floating-opacity': store.prefs.floatingOpacity, opacity: store.prefs.floatingOpacity }))
@@ -75,11 +76,17 @@ onMounted(async () => {
       void collapseToOrb()
     }
   })
+  stopOutsideWatch = await onFloatingOutsideClick(() => {
+    if (!orb.value && !expanding) {
+      void collapseToOrb()
+    }
+  })
 })
 
 onUnmounted(() => {
   document.removeEventListener('keydown', onKeydown)
   stopFocusWatch?.()
+  stopOutsideWatch?.()
 })
 
 function setOpacity(value: number) {
