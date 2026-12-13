@@ -78,4 +78,19 @@ describe('orb geometry', () => {
     await orbExpand({ width: 320, height: 430 })
     expect(sizeCalls).toHaveLength(0)
   })
+
+  it('never records 80x80 as the expanded panel size if collapse races or repeats', async () => {
+    const origInnerSize = appWindow.innerSize
+    appWindow.innerSize = async () => ({ toLogical: () => ({ width: 80, height: 80 }) })
+    try {
+      const panel = await orbCollapse()
+      expect(panel).toEqual({ width: 320, height: 430 })
+      expect(sizeCalls).toHaveLength(0)
+
+      await orbExpand({ width: 80, height: 80 })
+      expect(sizeCalls.at(-1)).toEqual({ width: 320, height: 430 })
+    } finally {
+      appWindow.innerSize = origInnerSize
+    }
+  })
 })

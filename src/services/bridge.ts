@@ -11,7 +11,15 @@ export const inDesktop = (): boolean => '__TAURI__' in window
 
 export const ORB_SIZE = 80
 const PANEL_FALLBACK = { width: 320, height: 430 }
+const PANEL_MIN = { width: 260, height: 320 }
 const SCREEN_PADDING = 8
+
+function normalizePanelSize(size: { width: number; height: number }): { width: number; height: number } {
+  if (!Number.isFinite(size.width) || !Number.isFinite(size.height) || size.width < PANEL_MIN.width || size.height < PANEL_MIN.height) {
+    return { ...PANEL_FALLBACK }
+  }
+  return { width: size.width, height: size.height }
+}
 
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
   const { invoke } = await import('@tauri-apps/api/tauri')
@@ -147,6 +155,10 @@ export async function orbCollapse(): Promise<{ width: number; height: number }> 
 
   const scale = await appWindow.scaleFactor()
   const panel = (await appWindow.innerSize()).toLogical(scale)
+  // 若窗口已经缩成 80×80（重复收到收起信号），原地不动并返回默认面板尺寸，绝不能把 80×80 记成面板尺寸。
+  if (panel.width < PANEL_MIN.width || panel.height < PANEL_MIN.height) {
+    return { ...PANEL_FALLBACK }
+  }
   const corner = await appWindow.outerPosition()
   const edgeX = corner.x + Math.round(panel.width * scale)
   const edgeY = corner.y + Math.round(panel.height * scale)
@@ -158,7 +170,7 @@ export async function orbCollapse(): Promise<{ width: number; height: number }> 
   await appWindow.setPosition(new PhysicalPosition(edgeX - orb, edgeY - orb))
   await appWindow.setResizable(false).catch(() => undefined)
 
-  return { width: panel.width, height: panel.height }
+  return normalizePanelSize({ width: panel.width, height: panel.height })
 }
 
 /** 球 → 面板：以球的右下角为基准还原，并保证整块面板落在屏幕内。 */
@@ -167,12 +179,13 @@ export async function orbExpand(size: { width: number; height: number }): Promis
   const { appWindow, LogicalSize, PhysicalPosition, currentMonitor } = await windowApi()
   if (appWindow.label !== 'floating') return
 
+  const safeSize = normalizePanelSize(size)
   const scale = await appWindow.scaleFactor()
   const corner = await appWindow.outerPosition()
   const monitor = await currentMonitor().catch(() => null)
   const orb = Math.round(ORB_SIZE * scale)
-  const width = Math.round(size.width * scale)
-  const height = Math.round(size.height * scale)
+  const width = Math.round(safeSize.width * scale)
+  const height = Math.round(safeSize.height * scale)
 
   const target = fitToScreen(
     { x: corner.x + orb - width, y: corner.y + orb - height, width, height },
@@ -180,7 +193,7 @@ export async function orbExpand(size: { width: number; height: number }): Promis
   )
 
   await appWindow.setResizable(true).catch(() => undefined)
-  await appWindow.setSize(new LogicalSize(size.width, size.height))
+  await appWindow.setSize(new LogicalSize(safeSize.width, safeSize.height))
   await appWindow.setPosition(new PhysicalPosition(target.x, target.y))
 }
 

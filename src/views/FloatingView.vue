@@ -13,6 +13,7 @@ const menuOpen = ref(false)
 const opacityOpen = ref(false)
 const expandedSize = ref({ width: 320, height: 430 })
 let expanding = false
+let collapsing = false
 let stopFocusWatch: (() => void) | null = null
 let stopOutsideWatch: (() => void) | null = null
 const shellStyle = computed(() => (inDesktop()
@@ -39,24 +40,32 @@ const orbTitle = computed(() => {
 })
 
 async function expand() {
-  if (!orb.value) return
+  if (!orb.value || expanding || collapsing) return
   expanding = true
   orb.value = false
   await nextTick()
   try {
     await orbExpand(expandedSize.value)
   } finally {
-    window.setTimeout(() => { expanding = false }, 180)
+    window.setTimeout(() => { expanding = false }, 220)
   }
 }
 
 async function collapseToOrb() {
-  if (orb.value) return
+  if (orb.value || collapsing || expanding) return
+  collapsing = true
   adding.value = false
   menuOpen.value = false
   opacityOpen.value = false
-  expandedSize.value = await orbCollapse()
   orb.value = true
+  try {
+    const measured = await orbCollapse()
+    if (measured.width >= 260 && measured.height >= 320) {
+      expandedSize.value = measured
+    }
+  } finally {
+    collapsing = false
+  }
 }
 
 function onKeydown(event: KeyboardEvent) {
