@@ -8,7 +8,7 @@
  */
 
 import { minuteFromText, shiftDay, upcomingWeekday } from './clock'
-import type { Weight } from './schema'
+import type { Repeat, Weight } from './schema'
 
 export interface Draft {
   /** 去掉标记后的正文。 */
@@ -19,6 +19,10 @@ export interface Draft {
   day: string | null
   /** 当天第几分钟，未指定为 null。 */
   minute: number | null
+  /** 重复周期，写「每天 / 每日」时为 daily。 */
+  repeat: Repeat
+  /** 写「置顶」时直接置顶。 */
+  pinned: boolean
 }
 
 const DAY_WORDS: Record<string, number> = {
@@ -39,7 +43,10 @@ const WEEKDAY_CHARS: Record<string, number> = {
   六: 6,
 }
 
-type Slot = 'text' | 'label' | 'day' | 'minute'
+type Slot = 'text' | 'label' | 'day' | 'minute' | 'repeat' | 'pin'
+
+const REPEAT_WORDS = new Set(['每天', '每日'])
+const PIN_WORDS = new Set(['置顶'])
 
 interface Piece {
   slot: Slot
@@ -60,9 +67,30 @@ function splitWeight(raw: string): { weight: Weight; rest: string } {
   }
 }
 
-function classify(word: string, now: Date, seen: { day: boolean; minute: boolean }): Piece {
+function isPureMarker(word: string, now: Date): boolean {
+  if (word.length > 1 && word.startsWith('#')) return true
+  if (REPEAT_WORDS.has(word) || PIN_WORDS.has(word)) return true
+  if (word in DAY_WORDS) return true
+  if (/^(?:周|星期)([一二三四五六日天])$/.test(word)) return true
+  return minuteFromText(word) !== null && Boolean(now)
+}
+
+function classify(
+  word: string,
+  now: Date,
+  seen: { day: boolean; minute: boolean; repeat: boolean; pin: boolean },
+  allowModifiers: boolean,
+): Piece {
   if (word.length > 1 && word.startsWith('#')) {
     return { slot: 'label', value: word.slice(1) }
+  }
+
+  if (allowModifiers && REPEAT_WORDS.has(word) && !seen.repeat) {
+    return { slot: 'repeat', value: 'daily' }
+  }
+
+  if (allowModifiers && PIN_WORDS.has(word) && !seen.pin) {
+    return { slot: 'pin', value: 'true' }
   }
 
   const weekday = /^(?:周|星期)([一二三四五六日天])$/.exec(word)
@@ -85,14 +113,17 @@ function classify(word: string, now: Date, seen: { day: boolean; minute: boolean
 export function readDraft(raw: string, now: Date = new Date()): Draft {
   const { weight, rest } = splitWeight(raw.trim())
   const words = rest.split(/\s+/).filter(Boolean)
-  const seen = { day: false, minute: false }
+  const allowModifiers = words.some((word) => !isPureMarker(word, now))
+  const seen = { day: false, minute: false, repeat: false, pin: false }
   const labels: string[] = []
   const body: string[] = []
   let day: string | null = null
   let minute: number | null = null
+  let repeat: Repeat = 'none'
+  let pinned = false
 
   for (const word of words) {
-    const piece = classify(word, now, seen)
+    const piece = classify(word, now, seen, allowModifiers)
     switch (piece.slot) {
       case 'label':
         labels.push(piece.value)
@@ -105,9 +136,21 @@ export function readDraft(raw: string, now: Date = new Date()): Draft {
         minute = Number(piece.value)
         seen.minute = true
         break
+      case 'repeat':
+        repeat = 'daily'
+        seen.repeat = true
+        break
+      case 'pin':
+        pinned = true
+        seen.pin = true
+        break
       default:
         body.push(piece.value)
     }
+  }
+
+  if (repeat === 'daily' && !day && body.length > 0) {
+    day = shiftDay(0, now)
   }
 
   return {
@@ -116,10 +159,26 @@ export function readDraft(raw: string, now: Date = new Date()): Draft {
     weight,
     day,
     minute,
+    repeat,
+    pinned,
   }
 }
 
 /** 输入框下方的提示行：只挑出用户真正写了的标记。 */
-export function draftHints(draft: Draft): { day: string | null; labels: string[]; weight: Weight; minute: number | null } {
-  return { day: draft.day, labels: draft.labels, weight: draft.weight, minute: draft.minute }
+export function draftHints(draft: Draft): {
+  day: string | null
+  labels: string[]
+  weight: Weight
+  minute: number | null
+  repeat: Repeat
+  pinned: boolean
+} {
+  return {
+    day: draft.day,
+    labels: draft.labels,
+    weight: draft.weight,
+    minute: draft.minute,
+    repeat: draft.repeat,
+    pinned: draft.pinned,
+  }
 }

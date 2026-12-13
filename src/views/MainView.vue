@@ -109,13 +109,14 @@ const currentTasks = computed<TaskView[]>(() => {
     result = result.filter((task) => `${task.text} ${task.detail} ${task.labels.join(' ')}`.toLocaleLowerCase().includes(needle))
   }
 
+  const pinFirst = (a: TaskView, b: TaskView) => (a.pinned === b.pinned ? 0 : a.pinned ? -1 : 1)
   if (sortMode.value === 'newest') {
-    result.sort((a, b) => b.created.localeCompare(a.created))
+    result.sort((a, b) => pinFirst(a, b) || b.created.localeCompare(a.created))
   } else if (sortMode.value === 'due') {
     const key = (task: TaskView) => `${task.day ?? '9999-12-31'} ${String(task.minute ?? 9999).padStart(4, '0')}`
-    result.sort((a, b) => key(a).localeCompare(key(b)))
+    result.sort((a, b) => pinFirst(a, b) || key(a).localeCompare(key(b)))
   } else if (sortMode.value === 'title') {
-    result.sort((a, b) => a.text.localeCompare(b.text, 'zh-CN'))
+    result.sort((a, b) => pinFirst(a, b) || a.text.localeCompare(b.text, 'zh-CN'))
   }
   return result
 })

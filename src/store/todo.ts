@@ -17,8 +17,8 @@ import {
   todayTasks,
   trashTasks,
 } from '@/core/select'
-import type { Bucket, Origin, Prefs, TaskRecord, Vault, Weight } from '@/core/schema'
-import { archiveSettled, emptyVault, isLegacyArchive, purgeExpiredTrash, readVault } from '@/core/vault'
+import type { Bucket, Origin, Prefs, Repeat, TaskRecord, Vault, Weight } from '@/core/schema'
+import { archiveSettled, emptyVault, isLegacyArchive, purgeExpiredTrash, readVault, rollDailyTasks } from '@/core/vault'
 import {
   applyDesktop,
   broadcastChanged,
@@ -67,6 +67,10 @@ function summarizeUndo(vault: Vault, command: Command): { label: string; banner:
       return { label: '任务编辑', banner: false }
     case 'move':
       return { label: '移动任务', banner: false }
+    case 'pin':
+      return { label: '置顶状态变更', banner: false }
+    case 'repeat':
+      return { label: '每日固定设置变更', banner: false }
     default:
       return null
   }
@@ -91,6 +95,7 @@ export interface TaskView {
   day: string | null
   minute: number | null
   pinned: boolean
+  repeat: Repeat
   rank: number
   done: boolean
   created: string
@@ -111,6 +116,7 @@ export function toView(task: TaskRecord): TaskView {
     day: task.plan.day,
     minute: task.plan.minute,
     pinned: task.pinned,
+    repeat: task.repeat,
     rank: task.rank,
     done: task.bucket === 'done' || task.bucket === 'shelf',
     created: task.trail.created,
@@ -131,6 +137,7 @@ export const useTodoStore = defineStore('todo', () => {
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let clockTimer: ReturnType<typeof setInterval> | null = null
   let bannerTimer: ReturnType<typeof setTimeout> | null = null
+  let wakeBound = false
 
   const prefs = computed(() => vault.value.prefs)
   const canUndo = computed(() => undoStack.value.length > 0)
@@ -164,12 +171,18 @@ export const useTodoStore = defineStore('todo', () => {
     if (notify) await broadcastChanged(vault.value.tasks.length)
   }
 
-  /** 归档到期的完成项、清掉过期的回收站记录；有变动才写盘。 */
+  /** 跨天复活每日固定任务、归档到期的完成项、清掉过期的回收站记录；有变动才写盘。 */
   function sweep() {
-    const next = purgeExpiredTrash(archiveSettled(vault.value))
+    const next = purgeExpiredTrash(archiveSettled(rollDailyTasks(vault.value)))
     if (next === vault.value) return
     vault.value = next
-    void persistNow(false)
+    void persistNow(true)
+  }
+
+  function tickClock() {
+    const key = dayKey()
+    if (key !== today.value) today.value = key
+    sweep()
   }
 
   function dismissUndoBanner() {
@@ -223,14 +236,16 @@ export const useTodoStore = defineStore('todo', () => {
         loaded = cached ? JSON.parse(cached) : null
       }
       const migrated = isLegacyArchive(loaded)
-      const next = purgeExpiredTrash(archiveSettled(readVault(loaded)))
-      // 偏好里旧默认热键会被翻译成新的一组，文件里也得跟着改，不然下次看又是旧的。
+      const normalized = readVault(loaded)
+      const next = purgeExpiredTrash(archiveSettled(rollDailyTasks(normalized)))
+      // 偏好里旧默认热键会被翻译成新的一组，或跨天复活了每日固定任务，文件里也得跟着落盘。
       const prefsDrifted = JSON.stringify(storedPrefs(loaded)) !== JSON.stringify(next.prefs)
+      const tasksRolled = next.tasks !== normalized.tasks
       vault.value = next
       ready.value = true
       cacheLocally()
       // 旧格式读进来只是内存里翻译过，得立刻写回新文件，否则关掉应用就白迁移了。
-      if (migrated || prefsDrifted) await persistNow(false)
+      if (migrated || prefsDrifted || tasksRolled) await persistNow(false)
       // 桌面层启动时只绑了 Rust 里的默认值，把存档里的偏好（热键、置顶、穿透）推过去。
       if (inDesktop()) {
         await applyDesktop(vault.value.prefs).catch((cause) => {
@@ -243,19 +258,23 @@ export const useTodoStore = defineStore('todo', () => {
       ready.value = true
     }
     if (clockTimer) clearInterval(clockTimer)
-    clockTimer = setInterval(() => {
-      const key = dayKey()
-      if (key !== today.value) today.value = key
-      // 每分钟看一眼，保留期到了就清，不用等到下次启动。
-      sweep()
-    }, 60_000)
+    clockTimer = setInterval(tickClock, 15_000)
+    if (!wakeBound && typeof window !== 'undefined') {
+      wakeBound = true
+      window.addEventListener('focus', tickClock)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') tickClock()
+      })
+    }
   }
 
   async function reloadFromDisk() {
     if (!inDesktop()) return
+    const key = dayKey()
+    if (key !== today.value) today.value = key
     const loaded = await readVaultFromDisk()
-    const next = purgeExpiredTrash(archiveSettled(readVault(loaded)))
-    if (next.savedAt !== vault.value.savedAt) vault.value = next
+    const next = purgeExpiredTrash(archiveSettled(rollDailyTasks(readVault(loaded))))
+    if (next.savedAt !== vault.value.savedAt || next.tasks !== vault.value.tasks) vault.value = next
   }
 
   /* ------------------------------- 命令封装 ------------------------------- */
@@ -278,6 +297,11 @@ export const useTodoStore = defineStore('todo', () => {
   const dropMany = (ids: string[]) => dispatch({ type: 'drop-many', ids })
   const revive = (id: string) => dispatch({ type: 'revive', id })
   const pin = (id: string) => dispatch({ type: 'pin', id })
+  const setRepeat = (id: string, repeat: Repeat) => dispatch({ type: 'repeat', id, repeat })
+  const toggleDaily = (id: string) => {
+    const current = vault.value.tasks.find((item) => item.id === id)?.repeat ?? 'none'
+    dispatch({ type: 'repeat', id, repeat: current === 'daily' ? 'none' : 'daily' })
+  }
   const rank = (id: string, beforeId: string | null) => dispatch({ type: 'rank', id, beforeId })
   const purge = (id: string) => dispatch({ type: 'purge', id })
 
@@ -303,7 +327,7 @@ export const useTodoStore = defineStore('todo', () => {
   async function importData() {
     const raw = await importVault()
     if (!raw) return false
-    vault.value = purgeExpiredTrash(archiveSettled(readVault(raw)))
+    vault.value = purgeExpiredTrash(archiveSettled(rollDailyTasks(readVault(raw))))
     await persistNow()
     return true
   }
@@ -341,6 +365,8 @@ export const useTodoStore = defineStore('todo', () => {
     dropMany,
     revive,
     pin,
+    setRepeat,
+    toggleDaily,
     rank,
     purge,
     clearTrash,

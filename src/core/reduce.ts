@@ -10,7 +10,7 @@ import { dayKey, stamp } from './clock'
 import { makeTask } from './vault'
 import { openTasks } from './select'
 import type { Draft } from './parse'
-import type { Bucket, Origin, Prefs, TaskRecord, Vault, Weight } from './schema'
+import type { Bucket, Origin, Prefs, Repeat, TaskRecord, Vault, Weight } from './schema'
 
 export interface EditPatch {
   text?: string
@@ -18,6 +18,8 @@ export interface EditPatch {
   weight?: Weight
   day?: string | null
   minute?: number | null
+  repeat?: Repeat
+  pinned?: boolean
 }
 
 export type Command =
@@ -30,6 +32,7 @@ export type Command =
   | { type: 'drop-many'; ids: string[] }
   | { type: 'revive'; id: string }
   | { type: 'pin'; id: string }
+  | { type: 'repeat'; id: string; repeat: Repeat }
   | { type: 'rank'; id: string; beforeId: string | null }
   | { type: 'purge'; id: string }
   | { type: 'clear-trash' }
@@ -87,6 +90,8 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
       return rewrite(vault, command.id, (task) => {
         if (task.bucket === 'done' || task.bucket === 'shelf') return revive(task)
         const next = settle(task, 'done', now)
+        // 每日固定任务当天勾完留在「今天已完成」，不立刻归档，等次日 00:00 自动回到待完成。
+        if (task.repeat === 'daily') return next
         return vault.prefs.autoArchive === 'immediately' ? settle(next, 'shelf', now) : next
       }, now)
 
@@ -97,6 +102,8 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
         if (typeof patch.text === 'string' && patch.text.trim()) next.text = patch.text.trim()
         if (typeof patch.detail === 'string') next.detail = patch.detail
         if (typeof patch.weight === 'number') next.weight = patch.weight
+        if (typeof patch.pinned === 'boolean') next.pinned = patch.pinned
+        if (patch.repeat === 'none' || patch.repeat === 'daily') next.repeat = patch.repeat
         if (patch.day !== undefined || patch.minute !== undefined) {
           const day = patch.day !== undefined ? patch.day : task.plan.day
           const minute = patch.minute !== undefined ? patch.minute : task.plan.minute
@@ -105,6 +112,10 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
           if (task.bucket === 'inbox' || task.bucket === 'plan') {
             next.bucket = next.plan.day ? 'plan' : 'inbox'
           }
+        }
+        if (next.repeat === 'daily' && !next.plan.day && (next.bucket === 'inbox' || next.bucket === 'plan')) {
+          next.plan = { day: dayKey(at), minute: next.plan.minute }
+          next.bucket = 'plan'
         }
         return next
       }, now)
@@ -151,6 +162,18 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
 
     case 'pin':
       return rewrite(vault, command.id, (task) => ({ ...task, pinned: !task.pinned }), now)
+
+    case 'repeat':
+      return rewrite(vault, command.id, (task) => {
+        if (task.repeat === command.repeat) return task
+        const next: TaskRecord = { ...task, repeat: command.repeat }
+        // 设为每日固定时，若原本还在收集箱没排日期，直接挂到今天。
+        if (command.repeat === 'daily' && !next.plan.day && (next.bucket === 'inbox' || next.bucket === 'plan')) {
+          next.plan = { day: dayKey(at), minute: next.plan.minute }
+          next.bucket = 'plan'
+        }
+        return next
+      }, now)
 
     case 'rank': {
       const rank = rankBetween(vault, command.id, command.beforeId)

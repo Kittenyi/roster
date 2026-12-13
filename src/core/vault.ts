@@ -16,6 +16,7 @@ import {
   type ListRecord,
   type Origin,
   type Prefs,
+  type Repeat,
   type TaskRecord,
   type TrashRetention,
   type Vault,
@@ -65,7 +66,7 @@ export function makeTask(
 ): TaskRecord | null {
   const body = draft.text.trim()
   if (!body) return null
-  const day = draft.day ?? fallbackDay ?? (draft.minute !== null ? dayKey(now) : null)
+  const day = draft.day ?? fallbackDay ?? (draft.repeat === 'daily' || draft.minute !== null ? dayKey(now) : null)
   const when = stamp(now)
   return {
     id: crypto.randomUUID(),
@@ -76,7 +77,8 @@ export function makeTask(
     labels: draft.labels,
     plan: { day, minute: day ? draft.minute : null },
     rank: now.getTime(),
-    pinned: false,
+    pinned: draft.pinned,
+    repeat: draft.repeat,
     origin,
     rev: 1,
     trail: { created: when, touched: when, done: null, shelved: null, dropped: null },
@@ -104,6 +106,10 @@ function asBucket(value: unknown): Bucket {
   return value === 'inbox' || value === 'plan' || value === 'done' || value === 'shelf' || value === 'trash'
     ? value
     : 'inbox'
+}
+
+function asRepeat(value: unknown): Repeat {
+  return value === 'daily' ? 'daily' : 'none'
 }
 
 function asWeight(value: unknown): Weight {
@@ -147,6 +153,7 @@ function fromLegacyTask(value: unknown): TaskRecord | null {
     plan: { day, minute },
     rank: asNumber(item.sortOrder),
     pinned: asBool(item.pinned),
+    repeat: asRepeat(item.repeat),
     origin: LEGACY_ORIGIN[asText(item.source)] ?? 'main',
     rev: Math.max(1, Math.trunc(asNumber(item.revision, 1))),
     trail: {
@@ -180,6 +187,7 @@ function normalizeTask(value: unknown): TaskRecord | null {
     },
     rank: asNumber(item.rank ?? item.sortOrder),
     pinned: asBool(item.pinned),
+    repeat: asRepeat(item.repeat),
     origin: LEGACY_ORIGIN[asText(item.origin ?? item.source)] ?? (asText(item.origin, 'main') as Origin),
     rev: Math.max(1, Math.trunc(asNumber(item.rev ?? item.revision, 1))),
     trail: {
@@ -242,12 +250,13 @@ function normalizeLists(value: unknown): ListRecord[] {
   return value.slice(0, 50).map((item, index) => asList(item, LIST_SEED[index] ?? LIST_SEED[0]))
 }
 
-/** 读到的是不是需要立刻写回新格式的旧存档：上一代 version: 1，或改名前的标识。 */
+/** 读到的是不是需要立刻写回新格式的旧存档：上一代 version: 1、改名前的标识，或旧版 schema 号。 */
 export function isLegacyArchive(raw: unknown): boolean {
   if (!raw || typeof raw !== 'object') return false
   const source = raw as Record<string, unknown>
   if (typeof source.schema === 'string') {
-    return LEGACY_SCHEMA_PREFIXES.some((prefix) => (source.schema as string).startsWith(prefix))
+    if (LEGACY_SCHEMA_PREFIXES.some((prefix) => (source.schema as string).startsWith(prefix))) return true
+    return (source.schema as string).startsWith(SCHEMA_FAMILY) && source.schema !== SCHEMA_ID
   }
   return source.version === 1 || Array.isArray(source.tasks)
 }
@@ -272,13 +281,56 @@ export function readVault(raw: unknown, now: Date = new Date()): Vault {
   }
 }
 
-/** 按偏好的归档策略，把已完成且到期该收起的记录挪到 shelf。 */
+/**
+ * 每日固定任务跨天自动复活：
+ *
+ * 1. 前一天（或更早）已勾选完成的每日任务，过了午夜 00:00 自动回到今天的待完成（bucket='plan', plan.day=today）；
+ * 2. 前一天没来得及做的每日任务，日期也自动推进到今天，继续挂在今日待办里；
+ * 3. 已丢进回收站（trash）的不复活。
+ */
+export function rollDailyTasks(vault: Vault, now: Date = new Date()): Vault {
+  const today = dayKey(now)
+  const when = stamp(now)
+  let changed = false
+  const tasks = vault.tasks.map((task) => {
+    if (task.repeat !== 'daily' || task.bucket === 'trash') return task
+
+    if (task.bucket === 'done' || task.bucket === 'shelf') {
+      const doneDay = dayOfIso(task.trail.done) ?? task.plan.day ?? ''
+      if (doneDay >= today) return task
+      changed = true
+      return {
+        ...task,
+        bucket: 'plan' as Bucket,
+        plan: { day: today, minute: task.plan.minute },
+        rev: task.rev + 1,
+        trail: { ...task.trail, done: null, shelved: null, touched: when },
+      }
+    }
+
+    if ((task.plan.day ?? '') < today || task.bucket === 'inbox') {
+      changed = true
+      return {
+        ...task,
+        bucket: 'plan' as Bucket,
+        plan: { day: today, minute: task.plan.minute },
+        rev: task.rev + 1,
+        trail: { ...task.trail, touched: when },
+      }
+    }
+
+    return task
+  })
+  return changed ? { ...vault, tasks } : vault
+}
+
+/** 按偏好的归档策略，把已完成且到期该收起的记录挪到 shelf（每日固定任务除外，留待跨天复活）。 */
 export function archiveSettled(vault: Vault, now: Date = new Date()): Vault {
   const policy = vault.prefs.autoArchive
   if (policy === 'never') return vault
   let changed = false
   const tasks = vault.tasks.map((task) => {
-    if (task.bucket !== 'done' || !task.trail.done) return task
+    if (task.repeat === 'daily' || task.bucket !== 'done' || !task.trail.done) return task
     const settledAt = new Date(task.trail.done).getTime()
     const shouldArchive = policy === 'immediately'
       || (policy === '7-days' && now.getTime() - settledAt >= 7 * 86_400_000)

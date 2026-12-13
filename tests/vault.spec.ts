@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readDraft } from '@/core/parse'
 import { SCHEMA_ID } from '@/core/schema'
-import { archiveSettled, emptyVault, isLegacyArchive, makeTask, purgeExpiredTrash, readVault, RETENTION_DAYS } from '@/core/vault'
+import { archiveSettled, emptyVault, isLegacyArchive, makeTask, purgeExpiredTrash, readVault, RETENTION_DAYS, rollDailyTasks } from '@/core/vault'
 
 const now = new Date(2026, 11, 11, 9, 0, 0)
 
@@ -276,5 +276,46 @@ describe('purgeExpiredTrash', () => {
       prefs: { ...emptyVault(now).prefs, trashRetention: '1-day' as const },
     }
     expect(purgeExpiredTrash(vault, now)).toBe(vault)
+  })
+})
+
+describe('rollDailyTasks', () => {
+  it('revives a completed daily task back into today’s open tasks right after midnight 00:00', () => {
+    const day1 = new Date(2026, 11, 11, 21, 30, 0)
+    const afterMidnight = new Date(2026, 11, 12, 0, 0, 5)
+    const task = makeTask(readDraft('每天 背单词', day1), 'main', day1)!
+    const completed = {
+      ...task,
+      bucket: 'done' as const,
+      trail: { ...task.trail, done: day1.toISOString() },
+    }
+    const vault = { ...emptyVault(day1), tasks: [completed] }
+
+    expect(rollDailyTasks(vault, new Date(2026, 11, 11, 23, 59, 0))).toBe(vault)
+    expect(archiveSettled(vault, afterMidnight)).toBe(vault)
+
+    const rolled = rollDailyTasks(vault, afterMidnight)
+    expect(rolled.tasks[0]).toMatchObject({
+      text: '背单词',
+      bucket: 'plan',
+      repeat: 'daily',
+      plan: { day: '2026-12-12', minute: null },
+      trail: { done: null, shelved: null },
+    })
+  })
+
+  it('advances an unfinished daily task to today without reviving trashed ones', () => {
+    const day1 = new Date(2026, 11, 11, 9, 0, 0)
+    const day2 = new Date(2026, 11, 12, 0, 1, 0)
+    const open = makeTask(readDraft('每天 晨跑', day1), 'main', day1)!
+    const dropped = {
+      ...makeTask(readDraft('每天 旧习惯', day1), 'main', day1)!,
+      bucket: 'trash' as const,
+      trail: { ...open.trail, dropped: day1.toISOString() },
+    }
+    const vault = { ...emptyVault(day1), tasks: [open, dropped] }
+    const rolled = rollDailyTasks(vault, day2)
+    expect(rolled.tasks[0].plan.day).toBe('2026-12-12')
+    expect(rolled.tasks[1].bucket).toBe('trash')
   })
 })

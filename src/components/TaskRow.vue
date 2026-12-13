@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { Archive, CalendarDays, Check, Clock3, Inbox, MoreHorizontal, Pin, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
+import { Archive, CalendarDays, Check, Clock3, Inbox, MoreHorizontal, Pin, Repeat, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
 import { minuteText, spokenDay } from '@/core/clock'
-import type { Weight } from '@/core/schema'
+import type { Repeat as RepeatMode, Weight } from '@/core/schema'
 import { useTodoStore, type TaskView } from '@/store/todo'
 import IconButton from './IconButton.vue'
 
@@ -29,6 +29,8 @@ const draftText = ref('')
 const draftWeight = ref<Weight>(0)
 const draftDay = ref('')
 const draftTime = ref('')
+const draftRepeat = ref<RepeatMode>('none')
+const draftPinned = ref(false)
 const editInput = ref<HTMLInputElement | null>(null)
 const menuOpen = ref(false)
 const dragging = ref(false)
@@ -55,6 +57,8 @@ function beginEdit() {
   draftWeight.value = props.task.weight
   draftDay.value = props.task.day ?? ''
   draftTime.value = props.task.minute !== null ? minuteText(props.task.minute) : ''
+  draftRepeat.value = props.task.repeat
+  draftPinned.value = props.task.pinned
   openedDay = draftDay.value
   openedTime = draftTime.value
   editing.value = true
@@ -68,9 +72,11 @@ function saveEdit() {
     editInput.value?.focus()
     return
   }
-  const patch: { text?: string; weight?: Weight; day?: string | null; minute?: number | null } = {}
+  const patch: { text?: string; weight?: Weight; day?: string | null; minute?: number | null; repeat?: RepeatMode; pinned?: boolean } = {}
   if (text !== props.task.text) patch.text = text
   if (draftWeight.value !== props.task.weight) patch.weight = draftWeight.value
+  if (draftRepeat.value !== props.task.repeat) patch.repeat = draftRepeat.value
+  if (draftPinned.value !== props.task.pinned) patch.pinned = draftPinned.value
   if (draftDay.value !== openedDay || draftTime.value !== openedTime) {
     patch.day = draftDay.value || null
     patch.minute = draftDay.value && draftTime.value
@@ -116,7 +122,7 @@ function onRowClick(event: MouseEvent) {
 <template>
   <article
     class="task-row"
-    :class="{ 'is-completed': settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
+    :class="{ 'is-completed': settled, 'is-pinned': task.pinned && !settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
     :draggable="!editing && !selectable && (task.bucket === 'inbox' || task.bucket === 'plan')"
     @dragstart="onDragStart"
     @dragend="dragging = false"
@@ -176,6 +182,17 @@ function onRowClick(event: MouseEvent) {
             <span>时间（可选）</span>
             <input v-model="draftTime" type="time" aria-label="时间" :disabled="!draftDay" />
           </label>
+          <label>
+            <span>重复</span>
+            <select v-model="draftRepeat" aria-label="重复">
+              <option value="none">单次</option>
+              <option value="daily">每天固定（次日 00:00 重置）</option>
+            </select>
+          </label>
+          <label class="task-row__check-field">
+            <span>置顶</span>
+            <input v-model="draftPinned" type="checkbox" aria-label="置顶任务" />
+          </label>
         </div>
         <div class="task-row__edit-actions">
           <button v-if="draftDay || draftTime" type="button" class="task-row__clear-date" @click="draftDay = ''; draftTime = ''">清除日期和时间</button>
@@ -187,6 +204,9 @@ function onRowClick(event: MouseEvent) {
         <div class="task-row__title-line">
           <Pin v-if="task.pinned" :size="12" class="task-row__pin" fill="currentColor" />
           <span class="task-row__title">{{ task.text }}</span>
+          <span v-if="task.repeat === 'daily'" class="task-row__repeat" title="每日固定：次日 00:00 自动回到待完成">
+            <Repeat :size="10" />每天
+          </span>
           <span v-if="task.weight" class="task-row__priority" :title="`优先级 P${task.weight}`">{{ '!'.repeat(task.weight) }}</span>
         </div>
         <div v-if="meta.length && !compact" class="task-row__meta">
@@ -210,29 +230,50 @@ function onRowClick(event: MouseEvent) {
       >
         <RotateCcw :size="14" />
       </IconButton>
-      <div v-else class="task-menu">
-        <IconButton label="更多操作" size="small" @click="menuOpen = !menuOpen">
-          <MoreHorizontal :size="16" />
+      <template v-else>
+        <IconButton
+          :label="task.pinned ? '取消置顶' : '置顶任务'"
+          size="small"
+          :class="{ 'is-on': task.pinned }"
+          @click="store.pin(task.id)"
+        >
+          <Pin :size="13" :fill="task.pinned ? 'currentColor' : 'none'" />
         </IconButton>
-        <div v-if="menuOpen" class="task-menu__popover" @mouseleave="menuOpen = false">
-          <button type="button" @click="beginEdit">编辑</button>
-          <button type="button" @click="store.pin(task.id); menuOpen = false">
-            {{ task.pinned ? '取消置顶' : '置顶' }}
-          </button>
-          <button v-if="task.bucket === 'plan'" type="button" @click="store.move(task.id, 'inbox'); menuOpen = false">
-            <Inbox :size="13" />移到收集箱
-          </button>
-          <button v-else-if="task.bucket === 'inbox'" type="button" @click="store.move(task.id, 'today'); menuOpen = false">
-            <Sun :size="13" />移到今天
-          </button>
-          <button type="button" @click="store.shelve(task.id); menuOpen = false">
-            <Archive :size="13" />归档
-          </button>
-          <button type="button" class="danger" @click="store.drop(task.id); menuOpen = false">
-            <Trash2 :size="13" />删除
-          </button>
+        <IconButton
+          :label="task.repeat === 'daily' ? '取消每日固定' : '设为每日固定'"
+          size="small"
+          :class="{ 'is-on': task.repeat === 'daily' }"
+          @click="store.toggleDaily(task.id)"
+        >
+          <Repeat :size="13" />
+        </IconButton>
+        <div class="task-menu">
+          <IconButton label="更多操作" size="small" @click="menuOpen = !menuOpen">
+            <MoreHorizontal :size="16" />
+          </IconButton>
+          <div v-if="menuOpen" class="task-menu__popover" @mouseleave="menuOpen = false">
+            <button type="button" @click="beginEdit">编辑</button>
+            <button type="button" @click="store.pin(task.id); menuOpen = false">
+              <Pin :size="13" />{{ task.pinned ? '取消置顶' : '置顶任务' }}
+            </button>
+            <button type="button" @click="store.toggleDaily(task.id); menuOpen = false">
+              <Repeat :size="13" />{{ task.repeat === 'daily' ? '取消每日固定' : '设为每日固定' }}
+            </button>
+            <button v-if="task.bucket === 'plan'" type="button" @click="store.move(task.id, 'inbox'); menuOpen = false">
+              <Inbox :size="13" />移到收集箱
+            </button>
+            <button v-else-if="task.bucket === 'inbox'" type="button" @click="store.move(task.id, 'today'); menuOpen = false">
+              <Sun :size="13" />移到今天
+            </button>
+            <button type="button" @click="store.shelve(task.id); menuOpen = false">
+              <Archive :size="13" />归档
+            </button>
+            <button type="button" class="danger" @click="store.drop(task.id); menuOpen = false">
+              <Trash2 :size="13" />删除
+            </button>
+          </div>
         </div>
-      </div>
+      </template>
     </div>
   </article>
 </template>

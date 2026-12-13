@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { CalendarDays, CornerDownLeft, Hash, Plus } from 'lucide-vue-next'
+import { CalendarDays, CornerDownLeft, Hash, Pin, Plus, Repeat } from 'lucide-vue-next'
 import { minuteText, spokenDay } from '@/core/clock'
 import { readDraft } from '@/core/parse'
 import { useTodoStore } from '@/store/todo'
@@ -32,6 +32,8 @@ const hasMeta = computed(() => (
   || draft.value.weight > 0
   || Boolean(draft.value.day)
   || draft.value.minute !== null
+  || draft.value.repeat === 'daily'
+  || draft.value.pinned
 ))
 
 function submit(keepOpen = false) {
@@ -72,7 +74,7 @@ defineExpose({ focus: () => inputElement.value?.focus(), input })
         autocomplete="off"
         spellcheck="false"
         aria-label="输入待办事项"
-        :placeholder="compact ? '添加任务…' : '写下一件事，试试“! 明天 10:00 交设计稿 #工作”'"
+        :placeholder="compact ? '添加任务（支持“每天 背单词”）…' : '写下一件事，试试“每天 置顶 背单词”或“! 明天 10:00 交设计稿 #工作”'"
         @keydown="onKeydown"
       />
       <button v-if="input" type="button" class="quick-add__submit" @click="submit(false)">
@@ -81,6 +83,8 @@ defineExpose({ focus: () => inputElement.value?.focus(), input })
       </button>
     </div>
     <div v-if="input && hasMeta" class="quick-add__preview" aria-live="polite">
+      <span v-if="draft.repeat === 'daily'" class="priority"><Repeat :size="12" />每天固定</span>
+      <span v-if="draft.pinned" class="priority"><Pin :size="12" />置顶</span>
       <span v-if="draft.day"><CalendarDays :size="12" />{{ spokenDay(draft.day) }}</span>
       <span v-for="label in draft.labels" :key="label"><Hash :size="12" />{{ label }}</span>
       <span v-if="draft.weight" class="priority">{{ '!'.repeat(draft.weight) }} 优先</span>

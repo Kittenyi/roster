@@ -6,7 +6,7 @@
  */
 
 /** 存档标识。改动字段语义时递增末尾数字，并在 vault.ts 里补一条迁移。 */
-export const SCHEMA_ID = 'roster.vault/2'
+export const SCHEMA_ID = 'roster.vault/3'
 
 /** 标识的族名，用来判断「是不是自家的存档」。 */
 export const SCHEMA_FAMILY = 'roster.vault/'
@@ -19,6 +19,9 @@ export type Bucket = 'inbox' | 'plan' | 'done' | 'shelf' | 'trash'
 
 /** 0 = 不标优先级，3 = 最急。 */
 export type Weight = 0 | 1 | 2 | 3
+
+/** 重复周期：none = 单次任务，daily = 每日固定（次日 00:00 自动回到今日待完成）。 */
+export type Repeat = 'none' | 'daily'
 
 /** 这条记录从哪个入口进来，只用于统计与回溯。 */
 export type Origin = 'capture' | 'main' | 'orb' | 'import'
@@ -51,6 +54,7 @@ export interface TaskRecord {
   /** 同一列表内的手工次序，越小越靠前。 */
   rank: number
   pinned: boolean
+  repeat: Repeat
   origin: Origin
   /** 每次写入自增，用于判断两条记录谁更新。 */
   rev: number

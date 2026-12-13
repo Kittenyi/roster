@@ -11,6 +11,8 @@ describe('readDraft', () => {
       weight: 0,
       day: null,
       minute: null,
+      repeat: 'none',
+      pinned: false,
     })
   })
 
@@ -64,6 +66,21 @@ describe('readDraft', () => {
       weight: 1,
       day: '2026-12-13',
       minute: 555,
+      repeat: 'none',
+      pinned: false,
+    })
+  })
+
+  it('parses daily fixed and pinned keywords', () => {
+    const draft = readDraft('每天 置顶 背单词', now)
+    expect(draft).toEqual({
+      text: '背单词',
+      labels: [],
+      weight: 0,
+      day: '2026-12-11',
+      minute: null,
+      repeat: 'daily',
+      pinned: true,
     })
   })
 
