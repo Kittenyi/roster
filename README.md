@@ -11,7 +11,21 @@ macOS 桌面应用，本地优先：不登录、不联网、不上传，数据�
 
 > 册，是名册的册。每天该做的几件事，记在一本册子上，做完就划掉。
 
-## 下载
+## 下载与安装
+
+### 方式一：Homebrew（推荐，支持一键更新）
+
+```bash
+brew install --cask kittenyi/tap/roster
+```
+
+后续更新：
+
+```bash
+brew upgrade --cask roster
+```
+
+### 方式二：直接下载安装包
 
 从 [Releases](https://github.com/Kittenyi/roster/releases/latest) 取 `roster_x.y.z_arm64.dmg`，打开后把「册」拖进 Applications。
 
