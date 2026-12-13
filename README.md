@@ -2,6 +2,7 @@
 
 [![release](https://img.shields.io/github/v/release/Kittenyi/roster?label=release&color=b5432a)](https://github.com/Kittenyi/roster/releases/latest)
 [![CI](https://github.com/Kittenyi/roster/actions/workflows/ci.yml/badge.svg)](https://github.com/Kittenyi/roster/actions/workflows/ci.yml)
+[![license](https://img.shields.io/github/license/Kittenyi/roster?color=6b6257)](./LICENSE)
 [![platform](https://img.shields.io/badge/platform-macOS%20arm64-6b6257)](https://github.com/Kittenyi/roster/releases/latest)
 
 一枚停在桌面右下角的「册」字球。点开，才看见今天要做的事；合上，屏幕重新安静下来。
@@ -148,3 +149,10 @@ npx tauri build
 
 纸底朱砂，一套图形两个用途：Dock 用「三条清单」，菜单栏用同构的 22px 模板图（`trayTemplate.png`，
 跟随系统深浅色自动反色）。母版在 `src-tauri/icons/icon.png`，改动后用 `npx tauri icon` 重新生成全套。
+
+## 开源协议
+
+本项目基于 [GNU General Public License v3.0](./LICENSE) 协议开源。你可以自由使用、学习与修改代码；
+若基于本项目进行二次分发或衍生作品发布，需同样遵循 GPL-3.0 协议开放源代码并保留原作者版权声明。
+
+欢迎阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 参与贡献。
