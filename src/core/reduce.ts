@@ -33,6 +33,7 @@ export type Command =
   | { type: 'rank'; id: string; beforeId: string | null }
   | { type: 'purge'; id: string }
   | { type: 'clear-trash' }
+  | { type: 'restore'; tasks: TaskRecord[] }
   | { type: 'prefs'; patch: Partial<Prefs> }
   | { type: 'replace'; vault: Vault }
 
@@ -162,6 +163,9 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
 
     case 'clear-trash':
       return { ...vault, tasks: vault.tasks.filter((task) => task.bucket !== 'trash') }
+
+    case 'restore':
+      return { ...vault, tasks: command.tasks }
 
     case 'prefs':
       return { ...vault, prefs: { ...vault.prefs, ...command.patch } }

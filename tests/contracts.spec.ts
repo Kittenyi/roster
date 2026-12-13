@@ -43,10 +43,16 @@ describe('window contract', () => {
 
 describe('desktop bridge contract', () => {
   it('uses the renamed commands on both sides', () => {
-    for (const name of ['vault_read', 'vault_write', 'vault_snapshot', 'vault_export', 'vault_import', 'desktop_apply', 'window_reveal', 'window_dismiss', 'orb_passthrough', 'orb_pinned']) {
+    for (const name of ['vault_read', 'vault_write', 'vault_snapshot', 'vault_export', 'vault_import', 'desktop_apply', 'window_reveal', 'window_dismiss', 'orb_passthrough', 'orb_pinned', 'orb_opacity']) {
       expect(bridge).toContain(`'${name}'`)
       expect(rust).toContain(`fn ${name}`)
     }
+  })
+
+  it('promotes the floating window to a non-activating NSPanel for Spaces and fullscreen', () => {
+    expect(rust).toContain('RosterFloatingPanel')
+    expect(rust).toContain('NONACTIVATING_PANEL_MASK')
+    expect(rust).toContain('setAlphaValue:')
   })
 
   it('no longer exposes the legacy command names', () => {

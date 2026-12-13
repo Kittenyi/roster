@@ -1,16 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
-import { AppWindow, ChevronDown, Lock, Minus, MoreHorizontal, Plus, Unlock } from 'lucide-vue-next'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { AppWindow, ChevronDown, Contrast, Lock, Minus, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { beginWindowDrag, orbCollapse, orbExpand, orbPassthrough, revealWindow } from '@/services/bridge'
+import { beginWindowDrag, inDesktop, onWindowFocus, orbCollapse, orbExpand, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
 const orb = ref(true)
 const adding = ref(false)
 const menuOpen = ref(false)
+const opacityOpen = ref(false)
 const expandedSize = ref({ width: 320, height: 430 })
+let expanding = false
+let stopFocusWatch: (() => void) | null = null
+const shellStyle = computed(() => (inDesktop()
+  ? { '--floating-opacity': store.prefs.floatingOpacity }
+  : { '--floating-opacity': store.prefs.floatingOpacity, opacity: store.prefs.floatingOpacity }))
 const active = computed(() => store.todayTasks.filter((task) => task.bucket === 'plan'))
 const completed = computed(() => store.todayTasks.filter((task) => task.done))
 
@@ -33,16 +39,53 @@ const orbTitle = computed(() => {
 
 async function expand() {
   if (!orb.value) return
+  expanding = true
   orb.value = false
   await nextTick()
-  await orbExpand(expandedSize.value)
+  try {
+    await orbExpand(expandedSize.value)
+  } finally {
+    window.setTimeout(() => { expanding = false }, 180)
+  }
 }
 
 async function collapseToOrb() {
+  if (orb.value) return
   adding.value = false
   menuOpen.value = false
+  opacityOpen.value = false
   expandedSize.value = await orbCollapse()
   orb.value = true
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey) return
+  if (event.key.toLowerCase() !== 'z') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+  if (!store.canUndo) return
+  event.preventDefault()
+  store.undo()
+}
+
+onMounted(async () => {
+  document.addEventListener('keydown', onKeydown)
+  stopFocusWatch = await onWindowFocus((focused) => {
+    if (!focused && !orb.value && !expanding) {
+      void collapseToOrb()
+    }
+  })
+})
+
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKeydown)
+  stopFocusWatch?.()
+})
+
+function setOpacity(value: number) {
+  const clamped = Math.min(1, Math.max(0.2, value))
+  void orbOpacity(clamped)
+  store.setPrefs({ floatingOpacity: clamped })
 }
 
 async function toggleLock() {
@@ -62,8 +105,10 @@ function finishAdd() {
 
 /* 整框长按拖动：按钮、输入框等交互元素除外；标题/日期/空白处按下即拖，列表行需按住片刻。 */
 let holdTimer: number | undefined
-/* 悬浮球单独处理：移动超过阈值才拖动，否则保留单击展开。 */
-let orbDragStart: { x: number; y: number } | null = null
+/* 悬浮球单独处理：移动超过阈值才拖动，拖完松手不触发点击展开。 */
+let orbDragStart: { x: number; y: number; screenX: number; screenY: number } | null = null
+let orbDragged = false
+let orbDraggedUntil = 0
 
 function clearHold() {
   if (holdTimer !== undefined) {
@@ -87,10 +132,11 @@ function onPointerDown(event: PointerEvent) {
   if (!target) return
 
   if (target.closest('.floating-orb')) {
-    orbDragStart = { x: event.clientX, y: event.clientY }
+    orbDragged = false
+    orbDragStart = { x: event.clientX, y: event.clientY, screenX: event.screenX, screenY: event.screenY }
     return
   }
-  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"]')) return
+  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"], .floating-opacity-bar')) return
   if (target.closest('.floating-header, .floating-date, .floating-progress, .floating-empty')) {
     void beginWindowDrag()
     return
@@ -101,9 +147,24 @@ function onPointerDown(event: PointerEvent) {
 function onPointerMove(event: PointerEvent) {
   if (!orbDragStart) return
   const distance = Math.hypot(event.clientX - orbDragStart.x, event.clientY - orbDragStart.y)
-  if (distance < 5) return
+  if (distance < 4) return
+  orbDragged = true
+  orbDraggedUntil = Date.now() + 400
   orbDragStart = null
   void beginWindowDrag()
+}
+
+function onOrbClick(event: MouseEvent) {
+  if (orbDragged || Date.now() < orbDraggedUntil) {
+    orbDragged = false
+    return
+  }
+  if (orbDragStart) {
+    const moved = Math.hypot(event.screenX - orbDragStart.screenX, event.screenY - orbDragStart.screenY)
+    orbDragStart = null
+    if (moved >= 4) return
+  }
+  void expand()
 }
 </script>
 
@@ -111,7 +172,7 @@ function onPointerMove(event: PointerEvent) {
   <div
     class="floating-shell"
     :class="{ 'is-orb': orb, 'is-compact': store.prefs.floatingCompact }"
-    :style="{ '--floating-opacity': store.prefs.floatingOpacity }"
+    :style="shellStyle"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="clearHold"
@@ -124,7 +185,7 @@ function onPointerMove(event: PointerEvent) {
       type="button"
       :title="orbTitle"
       :aria-label="orbTitle"
-      @click="expand"
+      @click="onOrbClick"
     >
       <span class="floating-orb__num">册</span>
       <span v-if="active.length" class="floating-orb__dot">{{ active.length > 9 ? '9+' : active.length }}</span>
@@ -133,13 +194,37 @@ function onPointerMove(event: PointerEvent) {
     <template v-else>
       <header class="floating-header">
         <div class="floating-header__title">
-          <span class="floating-logo">册</span>
+          <button
+            type="button"
+            class="floating-logo"
+            title="收起为悬浮球"
+            aria-label="收起为悬浮球"
+            @click="collapseToOrb"
+          >册</button>
           <div>
             <strong>今天</strong>
             <small>{{ headline }}</small>
           </div>
         </div>
         <div class="floating-header__actions">
+          <button
+            type="button"
+            :disabled="!store.canUndo"
+            :title="store.canUndo ? `撤回：${store.undoLabel}（⌘Z）` : '暂无可撤回操作'"
+            aria-label="撤回上一步"
+            @click="store.undo()"
+          >
+            <Undo2 :size="13" />
+          </button>
+          <button
+            type="button"
+            :class="{ 'is-active': opacityOpen }"
+            :title="`调整透明度（${Math.round(store.prefs.floatingOpacity * 100)}%）`"
+            aria-label="调整透明度"
+            @click="opacityOpen = !opacityOpen"
+          >
+            <Contrast :size="13" />
+          </button>
           <button type="button" title="打开主窗口" aria-label="打开主窗口" @click="revealWindow('main')">
             <AppWindow :size="13" />
           </button>
@@ -151,6 +236,20 @@ function onPointerMove(event: PointerEvent) {
           </button>
         </div>
       </header>
+
+      <div v-if="opacityOpen" class="floating-opacity-bar">
+        <span class="floating-opacity-bar__label">透明度</span>
+        <input
+          type="range"
+          min="0.2"
+          max="1"
+          step="0.01"
+          :value="store.prefs.floatingOpacity"
+          aria-label="浮窗透明度"
+          @input="setOpacity(Number(($event.target as HTMLInputElement).value))"
+        />
+        <span class="floating-opacity-bar__value">{{ Math.round(store.prefs.floatingOpacity * 100) }}%</span>
+      </div>
 
       <QuickAdd
         v-if="adding"
@@ -198,6 +297,13 @@ function onPointerMove(event: PointerEvent) {
           <summary><ChevronDown :size="12" />已完成 {{ completed.length }}</summary>
           <TaskRow v-for="task in completed" :key="task.id" :task="task" compact :show-actions="false" />
         </details>
+      </div>
+
+      <div v-if="store.undoBanner" class="floating-undo-bar" role="status">
+        <span class="floating-undo-bar__text">{{ store.undoBanner }}</span>
+        <button type="button" class="floating-undo-bar__btn" @click="store.undo()">
+          <Undo2 :size="12" />撤回
+        </button>
       </div>
 
       <div class="floating-footer">

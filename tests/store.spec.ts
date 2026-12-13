@@ -132,4 +132,27 @@ describe('bulk delete and trash retention', () => {
     expect(store.trashTasks).toHaveLength(0)
     expect(store.prefs.trashRetention).toBe('1-day')
   })
+
+  it('undoes single and batch deletions without reverting prefs', async () => {
+    const store = useTodoStore()
+    await store.initialize()
+    const a = store.add('买牛奶', 'main')!
+    const b = store.add('写周报', 'main')!
+
+    store.drop(a.id)
+    expect(store.openTasks.map((task) => task.id)).toEqual([b.id])
+    expect(store.canUndo).toBe(true)
+    expect(store.undoBanner).toContain('买牛奶')
+
+    store.setPrefs({ floatingOpacity: 0.6 })
+    expect(store.undo()).toBe(true)
+    expect(store.openTasks.map((task) => task.id).sort()).toEqual([a.id, b.id].sort())
+    expect(store.prefs.floatingOpacity).toBe(0.6)
+    expect(store.undoBanner).toBeNull()
+
+    store.dropMany([a.id, b.id])
+    expect(store.openTasks).toHaveLength(0)
+    expect(store.undo()).toBe(true)
+    expect(store.openTasks).toHaveLength(2)
+  })
 })

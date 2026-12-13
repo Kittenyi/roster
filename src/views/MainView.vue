@@ -11,6 +11,7 @@ import {
   Settings,
   SlidersHorizontal,
   Trash2,
+  Undo2,
 } from 'lucide-vue-next'
 import { useTodoStore, type TaskView } from '@/store/todo'
 import type { TrashRetention } from '@/core/schema'
@@ -212,6 +213,14 @@ function closeActionMenus(event: MouseEvent) {
 }
 
 function closeActionMenusOnEscape(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'z') {
+    const target = event.target as HTMLElement | null
+    if (!target?.closest('input, textarea, select, [contenteditable="true"]') && store.canUndo) {
+      event.preventDefault()
+      store.undo()
+      return
+    }
+  }
   if (event.key !== 'Escape') return
   filterOpen.value = false
   moreOpen.value = false
@@ -257,6 +266,16 @@ onBeforeUnmount(() => {
           <Search :size="14" />
           <input v-model="search" type="search" placeholder="搜索" aria-label="搜索任务" />
         </label>
+        <button
+          type="button"
+          class="header-button"
+          :disabled="!store.canUndo"
+          :title="store.canUndo ? `撤回：${store.undoLabel}（⌘Z）` : '暂无可撤回操作'"
+          aria-label="撤回上一步"
+          @click="store.undo()"
+        >
+          <Undo2 :size="16" />
+        </button>
         <button
           type="button"
           class="header-button"
@@ -487,5 +506,14 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+
+    <Transition name="toast">
+      <div v-if="store.undoBanner" class="undo-toast" role="status">
+        <span>{{ store.undoBanner }}</span>
+        <button type="button" class="undo-toast__btn" @click="store.undo()">
+          <Undo2 :size="13" />撤回
+        </button>
+      </div>
+    </Transition>
   </div>
 </template>

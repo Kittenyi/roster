@@ -112,6 +112,11 @@ export async function orbPinned(enabled: boolean): Promise<void> {
   await call('orb_pinned', { enabled })
 }
 
+export async function orbOpacity(opacity: number): Promise<void> {
+  if (!inDesktop()) return
+  await call('orb_opacity', { opacity })
+}
+
 /* -------------------------------- 悬浮球几何 ------------------------------- */
 
 interface Rect {

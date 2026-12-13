@@ -22,6 +22,8 @@ const SHORTCUT_MAIN: &str = "Alt+Shift+O";
 const SHORTCUT_PASSTHROUGH: &str = "Alt+Shift+L";
 
 const ORB_SIZE: f64 = 80.0;
+const DEFAULT_FLOATING_OPACITY: f64 = 0.82;
+const MIN_FLOATING_OPACITY: f64 = 0.2;
 const VAULT_FILE: &str = "vault.json";
 const LEGACY_FILE: &str = "floating-todo.json";
 const SNAPSHOT_DIR: &str = "snapshots";
@@ -52,10 +54,15 @@ struct DesktopPrefs {
     floating_always_on_top: bool,
     #[serde(default)]
     floating_click_through: bool,
+    #[serde(default = "default_opacity")]
+    floating_opacity: f64,
 }
 
 fn yes() -> bool {
     true
+}
+fn default_opacity() -> f64 {
+    DEFAULT_FLOATING_OPACITY
 }
 fn shortcut_capture() -> String {
     SHORTCUT_CAPTURE.into()
@@ -162,6 +169,11 @@ fn guard_vault(vault: &Value) -> Result<(), String> {
 
 fn reveal<R: Runtime>(app: &AppHandle<R>, label: &str) -> Result<(), String> {
     let window = app.get_window(label).ok_or_else(|| format!("窗口不存在：{label}"))?;
+    #[cfg(target_os = "macos")]
+    if label == "floating" {
+        macos::show_floating(&window);
+        return Ok(());
+    }
     window.show().map_err(|error| error.to_string())?;
     window.unminimize().map_err(|error| error.to_string())?;
     window.set_focus().map_err(|error| error.to_string())
@@ -200,6 +212,9 @@ fn handle_hotkey<R: Runtime>(app: &AppHandle<R>, action: HotkeyAction) {
             if let Some(window) = app.get_window("floating") {
                 let _ = window.set_ignore_cursor_events(false);
                 let _ = window.emit("floating://passthrough-off", ());
+                #[cfg(target_os = "macos")]
+                macos::show_floating(&window);
+                #[cfg(not(target_os = "macos"))]
                 let _ = window.show();
             }
         }
@@ -253,6 +268,7 @@ fn park_orb<R: Runtime>(app: &AppHandle<R>) {
     {
         macos::strip_chrome(&window);
         macos::pin_floating(&window, true);
+        macos::set_opacity(&window, DEFAULT_FLOATING_OPACITY);
     }
 
     let Ok(Some(monitor)) = window.current_monitor() else { return };
@@ -264,15 +280,95 @@ fn park_orb<R: Runtime>(app: &AppHandle<R>) {
     let x = screen.width.saturating_sub(orb + inset_x) as i32;
     let y = screen.height.saturating_sub(orb + inset_y) as i32;
     let _ = window.set_position(tauri::PhysicalPosition::new(x, y));
+    #[cfg(target_os = "macos")]
+    macos::show_floating(&window);
 }
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use cocoa::base::id;
-    use objc::runtime::{Object, Sel, BOOL, NO, YES};
+    use cocoa::base::{id, nil};
+    use objc::declare::ClassDecl;
+    use objc::runtime::{Class, Object, Sel, BOOL, NO, YES};
     use tauri::{Manager, Runtime, Window};
 
     static HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
+    static PANEL_CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+
+    /// NSWindowStyleMaskNonactivatingPanel：点浮窗时不激活整个 App，避免把全屏空间切回主桌面。
+    const NONACTIVATING_PANEL_MASK: u64 = 1 << 7;
+    /// NSStatusWindowLevel：高于普通窗口和全屏应用内容层，又不压住系统弹窗菜单。
+    const FLOATING_LEVEL: i64 = 25;
+
+    extern "C" fn panel_can_become_key(_: &Object, _: Sel) -> BOOL {
+        YES
+    }
+
+    extern "C" fn panel_can_become_main(_: &Object, _: Sel) -> BOOL {
+        NO
+    }
+
+    extern "C" fn panel_set_style_mask(this: &mut Object, _: Sel, mask: u64) {
+        use objc::{class, msg_send, sel, sel_impl};
+        unsafe {
+            let masked = mask | NONACTIVATING_PANEL_MASK;
+            let _: () = msg_send![super(this, class!(NSPanel)), setStyleMask: masked];
+        }
+    }
+
+    fn floating_panel_class() -> *const Class {
+        let addr = *PANEL_CLASS.get_or_init(|| {
+            use objc::{class, sel, sel_impl};
+            if let Some(existing) = Class::get("RosterFloatingPanel") {
+                return existing as *const Class as usize;
+            }
+            let Some(mut decl) = ClassDecl::new("RosterFloatingPanel", class!(NSPanel)) else {
+                return class!(NSPanel) as *const Class as usize;
+            };
+            unsafe {
+                decl.add_method(
+                    sel!(canBecomeKeyWindow),
+                    panel_can_become_key as extern "C" fn(&Object, Sel) -> BOOL,
+                );
+                decl.add_method(
+                    sel!(canBecomeMainWindow),
+                    panel_can_become_main as extern "C" fn(&Object, Sel) -> BOOL,
+                );
+                decl.add_method(
+                    sel!(setStyleMask:),
+                    panel_set_style_mask as extern "C" fn(&mut Object, Sel, u64),
+                );
+            }
+            decl.register() as *const Class as usize
+        });
+        addr as *const Class
+    }
+
+    extern "C" {
+        fn object_setClass(obj: *mut Object, cls: *const Class) -> *const Class;
+    }
+
+    /// 把 Tauri 创建的普通 NSWindow 升格为非激活 NSPanel。
+    ///
+    /// 有 Dock 图标的常规 App 里，普通 NSWindow 即使加了 CanJoinAllSpaces | FullScreenAuxiliary，
+    /// 也会被 WindowServer 挡在别的应用全屏空间之外，点击时还会把整个桌面切回主窗口所在空间。
+    /// 升格成 Nonactivating NSPanel 后，浮窗既能常驻所有桌面和全屏 App 上方，又能在面板内正常打字。
+    unsafe fn ensure_panel(ns: *mut Object) -> bool {
+        use objc::{msg_send, runtime, sel, sel_impl};
+        let panel_cls = floating_panel_class();
+        let current_cls = runtime::object_getClass(ns);
+        if current_cls == panel_cls {
+            return false;
+        }
+        if runtime::class_getInstanceSize(current_cls) == runtime::class_getInstanceSize(panel_cls) {
+            object_setClass(ns, panel_cls);
+            let mask: u64 = msg_send![ns, styleMask];
+            let _: () = msg_send![ns, setStyleMask: mask | NONACTIVATING_PANEL_MASK];
+            let _: () = msg_send![ns, setBecomesKeyOnlyIfNeeded: NO];
+            let _: () = msg_send![ns, setWorksWhenModal: YES];
+            return true;
+        }
+        false
+    }
 
     /// 透明无边框窗口若保留原生底色与投影，圆球外面会多出一圈方框。
     pub fn strip_chrome<R: Runtime>(window: &Window<R>) {
@@ -290,11 +386,11 @@ mod macos {
         }
     }
 
-    /// 让浮窗真的「浮在所有桌面上」。
+    /// 让浮窗真的「浮在所有桌面和全屏 App 上方」。
     ///
     /// `alwaysOnTop` 只管窗口层级，管不了它属于哪个空间：默认窗口只待在创建时的那一个桌面，
-    /// 切 Space 就看不见，别人全屏时更是直接被挡在外面。要像系统小组件那样常驻，得改
-    /// collectionBehavior，并且关掉「随 App 隐藏」——否则 ⌘H 一下它也跟着没了。
+    /// 切 Space 就看不见，别人全屏时更是直接被挡在外面。要像系统小组件那样常驻，得升格为
+    /// 非激活 NSPanel，设置 collectionBehavior，并且关掉「随 App 隐藏」——否则 ⌘H 一下它也跟着没了。
     pub fn pin_floating<R: Runtime>(window: &Window<R>, always_on_top: bool) {
         use objc::{msg_send, sel, sel_impl};
         let Ok(raw) = window.ns_window() else { return };
@@ -303,6 +399,7 @@ mod macos {
         }
         unsafe {
             let ns = raw as *mut Object;
+            let promoted = ensure_panel(ns);
             // CanJoinAllSpaces | IgnoresCycle | FullScreenAuxiliary
             // 不要加 Stationary：它会把窗口钉死在创建时的那一个 Space，
             // 反而抵消了 CanJoinAllSpaces。
@@ -310,8 +407,48 @@ mod macos {
             let _: () = msg_send![ns, setCollectionBehavior: behavior];
             let _: () = msg_send![ns, setHidesOnDeactivate: NO];
             let _: () = msg_send![ns, setCanHide: NO];
-            let level: i64 = if always_on_top { 5 } else { 0 };
+            let _: () = msg_send![ns, setFloatingPanel: if always_on_top { YES } else { NO }];
+            let level: i64 = if always_on_top { FLOATING_LEVEL } else { 0 };
             let _: () = msg_send![ns, setLevel: level];
+            // 刚从 NSWindow 升格为 NSPanel 时，若窗口已在屏幕上，重新 order 一次让 WindowServer 生效。
+            if promoted {
+                let visible: BOOL = msg_send![ns, isVisible];
+                if visible == YES {
+                    let _: () = msg_send![ns, orderOut: nil];
+                    let _: () = msg_send![ns, orderFrontRegardless];
+                }
+            }
+        }
+    }
+
+    /// 在当前桌面（包括全屏空间）直接把浮窗推到最前，不激活 App，不触发切桌面。
+    pub fn show_floating<R: Runtime>(window: &Window<R>) {
+        use objc::{msg_send, sel, sel_impl};
+        let Ok(raw) = window.ns_window() else { return };
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let ns = raw as *mut Object;
+            let _: () = msg_send![ns, orderFrontRegardless];
+        }
+    }
+
+    /// 原生窗口整体透明度，悬浮球与展开面板同步生效，不破坏磨砂模糊层。
+    pub fn set_opacity<R: Runtime>(window: &Window<R>, opacity: f64) {
+        use objc::{msg_send, sel, sel_impl};
+        let Ok(raw) = window.ns_window() else { return };
+        if raw.is_null() {
+            return;
+        }
+        let clamped = if opacity.is_finite() {
+            opacity.clamp(super::MIN_FLOATING_OPACITY, 1.0)
+        } else {
+            super::DEFAULT_FLOATING_OPACITY
+        };
+        unsafe {
+            let ns = raw as *mut Object;
+            let _: () = msg_send![ns, setAlphaValue: clamped];
         }
     }
 
@@ -469,10 +606,23 @@ fn orb_pinned(app: AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn orb_opacity(app: AppHandle, opacity: f64) -> Result<(), String> {
+    let window = app.get_window("floating").ok_or("悬浮窗不存在")?;
+    #[cfg(target_os = "macos")]
+    macos::set_opacity(&window, opacity);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (&window, opacity);
+    Ok(())
+}
+
+#[tauri::command]
 fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
     if let Some(window) = app.get_window("floating") {
         #[cfg(target_os = "macos")]
-        macos::pin_floating(&window, prefs.floating_always_on_top);
+        {
+            macos::pin_floating(&window, prefs.floating_always_on_top);
+            macos::set_opacity(&window, prefs.floating_opacity);
+        }
         #[cfg(not(target_os = "macos"))]
         window
             .set_always_on_top(prefs.floating_always_on_top)
@@ -552,6 +702,7 @@ fn main() {
                     click_through_shortcut: shortcut_passthrough(),
                     floating_always_on_top: true,
                     floating_click_through: false,
+                    floating_opacity: DEFAULT_FLOATING_OPACITY,
                 },
             ) {
                 eprintln!("{error}");
@@ -568,6 +719,7 @@ fn main() {
             window_dismiss,
             orb_passthrough,
             orb_pinned,
+            orb_opacity,
             desktop_apply
         ])
         .build(tauri::generate_context!())

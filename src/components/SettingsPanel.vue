@@ -2,7 +2,7 @@
 import { ref } from 'vue'
 import { Check, Database, Download, Keyboard, MonitorUp, Palette, Save, Upload } from 'lucide-vue-next'
 import type { Prefs } from '@/core/schema'
-import { orbPassthrough, orbPinned } from '@/services/bridge'
+import { orbOpacity, orbPassthrough, orbPinned } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
@@ -38,6 +38,12 @@ async function toggleAlwaysOnTop(enabled: boolean) {
   update('floatingAlwaysOnTop', enabled)
   await orbPinned(enabled)
 }
+
+function changeOpacity(value: number) {
+  const clamped = Math.min(1, Math.max(0.2, value))
+  void orbOpacity(clamped)
+  update('floatingOpacity', clamped)
+}
 </script>
 
 <template>
@@ -48,12 +54,12 @@ async function toggleAlwaysOnTop(enabled: boolean) {
         <div><h2>悬浮窗</h2><p>桌面那一片纸，怎么出现、怎么安静。</p></div>
       </div>
       <label class="setting-row">
-        <span><strong>始终置顶</strong><small>保持在普通应用窗口上方</small></span>
+        <span><strong>始终置顶</strong><small>常驻所有桌面与全屏应用上方</small></span>
         <input type="checkbox" :checked="store.prefs.floatingAlwaysOnTop" @change="toggleAlwaysOnTop(($event.target as HTMLInputElement).checked)" />
       </label>
       <label class="setting-row setting-row--range">
-        <span><strong>背景透明度</strong><small>当前 {{ Math.round(store.prefs.floatingOpacity * 100) }}%</small></span>
-        <input type="range" min="0.35" max="1" step="0.01" :value="store.prefs.floatingOpacity" @input="update('floatingOpacity', Number(($event.target as HTMLInputElement).value))" />
+        <span><strong>浮窗透明度</strong><small>当前 {{ Math.round(store.prefs.floatingOpacity * 100) }}%</small></span>
+        <input type="range" min="0.2" max="1" step="0.01" :value="store.prefs.floatingOpacity" @input="changeOpacity(Number(($event.target as HTMLInputElement).value))" />
       </label>
       <label class="setting-row">
         <span><strong>紧凑模式</strong><small>减少行距，适合小尺寸悬浮窗</small></span>

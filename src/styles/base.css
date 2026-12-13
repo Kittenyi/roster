@@ -713,7 +713,7 @@ kbd {
   transform: translateZ(0);
   border: 1px solid var(--glass-border);
   border-radius: 14px;
-  background: rgba(var(--glass-rgb), var(--floating-opacity, .82));
+  background: rgba(var(--glass-rgb), .92);
   color: var(--ink);
   box-shadow: 0 18px 44px rgba(38, 28, 16, .22), inset 0 0 0 1px rgba(120, 105, 85, .05);
   backdrop-filter: blur(26px) saturate(1.4);
@@ -730,13 +730,19 @@ kbd {
   place-items: center;
   width: 18px;
   height: 18px;
+  padding: 0;
+  border: 0;
   border-radius: 50%;
   background: var(--accent);
   color: var(--accent-ink);
   font-family: var(--font-display);
   font-size: 10px;
   line-height: 1;
+  cursor: pointer;
+  transition: transform .15s, opacity .15s;
 }
+.floating-logo:hover { opacity: .88; }
+.floating-logo:active { transform: scale(.92); }
 .floating-header__title div { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .floating-header__title strong { font-size: 11.5px; font-weight: 500; letter-spacing: .06em; }
 .floating-header__title small { color: var(--faint); font-size: 9.5px; letter-spacing: .04em; white-space: nowrap; }
@@ -755,7 +761,83 @@ kbd {
   cursor: pointer;
   transition: color .15s, background .15s;
 }
-.floating-header__actions button:hover, .floating-more > button:hover { color: var(--ink); background: var(--glass-control); }
+.floating-header__actions button:hover:not(:disabled), .floating-more > button:hover { color: var(--ink); background: var(--glass-control); }
+.floating-header__actions button:disabled { opacity: .32; cursor: default; }
+.floating-header__actions button.is-active { color: var(--accent); background: var(--glass-control); }
+
+.floating-undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 4px 10px 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--glass-control);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.floating-undo-bar__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.floating-undo-bar__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.floating-undo-bar__btn:hover { opacity: .9; }
+
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  box-shadow: 0 12px 30px rgba(38, 28, 16, .16);
+}
+.undo-toast__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.undo-toast__btn:hover { opacity: .9; }
+
+.floating-opacity-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 12px 8px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--glass-control);
+}
+.floating-opacity-bar__label { font-size: 10px; color: var(--faint); letter-spacing: .06em; white-space: nowrap; }
+.floating-opacity-bar input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; }
+.floating-opacity-bar__value { width: 32px; text-align: right; font-family: var(--font-mono); font-size: 10px; color: var(--ink-soft); font-variant-numeric: tabular-nums; }
 
 /* the date block: the visual signature of the floating card */
 .floating-date { display: flex; align-items: flex-end; gap: 12px; padding: 2px 16px 12px; }
@@ -856,7 +938,7 @@ kbd {
 .floating-shell.is-compact .floating-date { padding-bottom: 8px; }
 .floating-shell.is-compact .floating-date__num { font-size: 32px; }
 
-/* 悬浮球形态：窗口 80×80，球体 68×68，四周留出投影空间 */
+/* 悬浮球形态：窗口 80×80，球体 68×68，纯圆形无外框阴影裁切 */
 .floating-shell.is-orb {
   width: 68px;
   height: 68px;
@@ -864,11 +946,14 @@ kbd {
   padding: 0;
   border-radius: 50%;
   overflow: visible;
+  contain: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   cursor: grab;
   -webkit-user-select: none;
   user-select: none;
-  background: rgba(var(--glass-rgb), .92);
-  box-shadow: 0 10px 26px rgba(38, 28, 16, .26), inset 0 0 0 1px rgba(120, 105, 85, .06);
+  background: rgba(var(--glass-rgb), .94);
+  box-shadow: 0 1px 4px rgba(38, 28, 16, .14);
 }
 .floating-orb {
   position: relative;

@@ -14,6 +14,7 @@ vi.mock('@/services/bridge', () => ({
   broadcastChanged: async () => undefined,
   orbPassthrough: async () => undefined,
   orbPinned: async () => undefined,
+  orbOpacity: async () => undefined,
   revealWindow: async () => undefined,
   dismissCurrentWindow: async () => undefined,
   onVaultChanged: async () => () => {},

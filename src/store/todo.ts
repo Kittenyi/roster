@@ -32,6 +32,45 @@ import {
 
 const CACHE_KEY = 'roster.vault.v2'
 const SAVE_DELAY = 120
+const MAX_UNDO = 20
+const UNDO_BANNER_MS = 6000
+
+interface UndoEntry {
+  tasks: TaskRecord[]
+  label: string
+}
+
+function summarizeUndo(vault: Vault, command: Command): { label: string; banner: boolean } | null {
+  switch (command.type) {
+    case 'drop': {
+      const task = vault.tasks.find((item) => item.id === command.id)
+      const name = task ? `「${task.text.slice(0, 14)}${task.text.length > 14 ? '…' : ''}」` : '1 条任务'
+      return { label: `已删除 ${name}`, banner: true }
+    }
+    case 'drop-many':
+      return { label: `已删除 ${command.ids.length} 条任务`, banner: true }
+    case 'purge': {
+      const task = vault.tasks.find((item) => item.id === command.id)
+      const name = task ? `「${task.text.slice(0, 14)}${task.text.length > 14 ? '…' : ''}」` : '1 条任务'
+      return { label: `已永久删除 ${name}`, banner: true }
+    }
+    case 'clear-trash':
+      return { label: '已清空回收站', banner: true }
+    case 'shelve': {
+      const task = vault.tasks.find((item) => item.id === command.id)
+      const name = task ? `「${task.text.slice(0, 14)}${task.text.length > 14 ? '…' : ''}」` : '1 条任务'
+      return { label: `已归档 ${name}`, banner: true }
+    }
+    case 'toggle':
+      return { label: '状态变更', banner: false }
+    case 'edit':
+      return { label: '任务编辑', banner: false }
+    case 'move':
+      return { label: '移动任务', banner: false }
+    default:
+      return null
+  }
+}
 
 /** 存档里原样的偏好块，用来判断读入时有没有被升级过。 */
 function storedPrefs(raw: unknown): Record<string, unknown> {
@@ -87,10 +126,15 @@ export const useTodoStore = defineStore('todo', () => {
   const ready = ref(false)
   const error = ref<string | null>(null)
   const today = ref(dayKey())
+  const undoStack = ref<UndoEntry[]>([])
+  const undoBanner = ref<string | null>(null)
   let saveTimer: ReturnType<typeof setTimeout> | null = null
   let clockTimer: ReturnType<typeof setInterval> | null = null
+  let bannerTimer: ReturnType<typeof setTimeout> | null = null
 
   const prefs = computed(() => vault.value.prefs)
+  const canUndo = computed(() => undoStack.value.length > 0)
+  const undoLabel = computed(() => undoStack.value[undoStack.value.length - 1]?.label ?? '')
   const todayKey = computed(() => today.value)
   const openList = computed(() => openTasks(vault.value).map(toView))
   const inboxList = computed(() => inboxTasks(vault.value).map(toView))
@@ -128,11 +172,44 @@ export const useTodoStore = defineStore('todo', () => {
     void persistNow(false)
   }
 
+  function dismissUndoBanner() {
+    undoBanner.value = null
+    if (bannerTimer) {
+      clearTimeout(bannerTimer)
+      bannerTimer = null
+    }
+  }
+
+  function showUndoBanner(label: string) {
+    undoBanner.value = label
+    if (bannerTimer) clearTimeout(bannerTimer)
+    bannerTimer = setTimeout(() => {
+      bannerTimer = null
+      undoBanner.value = null
+    }, UNDO_BANNER_MS)
+  }
+
   function dispatch(command: Command) {
+    const meta = summarizeUndo(vault.value, command)
+    const previousTasks = meta ? vault.value.tasks : null
     const next = reduce(vault.value, command)
     if (next === vault.value) return
+    if (meta && previousTasks) {
+      const nextStack = [...undoStack.value, { tasks: previousTasks, label: meta.label }]
+      undoStack.value = nextStack.length > MAX_UNDO ? nextStack.slice(nextStack.length - MAX_UNDO) : nextStack
+      if (meta.banner) showUndoBanner(meta.label)
+    }
     vault.value = next
     if (command.type !== 'replace') schedulePersist()
+  }
+
+  function undo(): boolean {
+    const entry = undoStack.value[undoStack.value.length - 1]
+    if (!entry) return false
+    undoStack.value = undoStack.value.slice(0, -1)
+    dismissUndoBanner()
+    dispatch({ type: 'restore', tasks: entry.tasks })
+    return true
   }
 
   async function initialize(force = false) {
@@ -241,6 +318,9 @@ export const useTodoStore = defineStore('todo', () => {
     error,
     todayKey,
     prefs,
+    canUndo,
+    undoLabel,
+    undoBanner,
     openTasks: openList,
     inboxTasks: inboxList,
     todayTasks: todayList,
@@ -264,6 +344,8 @@ export const useTodoStore = defineStore('todo', () => {
     rank,
     purge,
     clearTrash,
+    undo,
+    dismissUndoBanner,
     setPrefs,
     exportData,
     importData,
