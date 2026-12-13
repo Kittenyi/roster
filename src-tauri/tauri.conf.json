@@ -110,6 +110,7 @@
         "minWidth": 80,
         "minHeight": 80,
         "maxWidth": 520,
+        "acceptFirstMouse": true,
         "alwaysOnTop": true,
         "decorations": false,
         "resizable": true,
