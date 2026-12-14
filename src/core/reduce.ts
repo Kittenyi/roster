@@ -66,17 +66,54 @@ function revive(task: TaskRecord): TaskRecord {
   }
 }
 
-/** 在两个邻居之间取中点，避免整列表重排。 */
-function rankBetween(vault: Vault, id: string, beforeId: string | null): number | null {
-  const queue = openTasks(vault).filter((task) => task.id !== id)
-  const index = beforeId ? queue.findIndex((task) => task.id === beforeId) : queue.length
-  if (index < 0) return null
-  const below = queue[index]?.rank
-  const above = queue[index - 1]?.rank
-  if (above !== undefined && below !== undefined) return above + (below - above) / 2
-  if (below !== undefined) return below - 2000
-  if (above !== undefined) return above + 2000
-  return 0
+/**
+ * 在同一 (pinned, weight) 层级内重新定位任务。
+ * openTasks 按 (pinned, weight, rank) 排序，因此只有同层邻居的 rank 单调递增；
+ * 跨层取中点会被置顶任务的历史 rank 污染导致拖不动。当相邻 rank 过近时整层均匀重排。
+ */
+function reRankVault(vault: Vault, id: string, beforeId: string | null, now: string): Vault {
+  const moved = vault.tasks.find((task) => task.id === id)
+  if (!moved || (moved.bucket !== 'inbox' && moved.bucket !== 'plan')) return vault
+
+  const fullQueue = openTasks(vault).filter((task) => task.id !== id)
+  const fullIndex = beforeId ? fullQueue.findIndex((task) => task.id === beforeId) : fullQueue.length
+  if (fullIndex < 0) return vault
+
+  const sameTier = (task: TaskRecord) => task.pinned === moved.pinned && task.weight === moved.weight
+  const beforeSlice = fullQueue.slice(0, fullIndex).filter(sameTier)
+  const afterSlice = fullQueue.slice(fullIndex).filter(sameTier)
+
+  const above = beforeSlice[beforeSlice.length - 1]?.rank
+  const below = afterSlice[0]?.rank
+  if (above === undefined && below === undefined) return vault
+
+  if (above !== undefined && below !== undefined && below - above <= 1e-4) {
+    const ordered = [...beforeSlice, moved, ...afterSlice]
+    const rankMap = new Map<string, number>()
+    ordered.forEach((task, idx) => rankMap.set(task.id, (idx + 1) * 1000))
+    return {
+      ...vault,
+      tasks: vault.tasks.map((task) => {
+        const nextRank = rankMap.get(task.id)
+        if (nextRank === undefined) return task
+        if (task.id === id) {
+          return { ...task, rank: nextRank, rev: task.rev + 1, trail: { ...task.trail, touched: now } }
+        }
+        return { ...task, rank: nextRank }
+      }),
+    }
+  }
+
+  let rank: number
+  if (above !== undefined && below !== undefined) {
+    rank = above + (below - above) / 2
+  } else if (below !== undefined) {
+    rank = below - 1000
+  } else {
+    rank = above! + 1000
+  }
+
+  return rewrite(vault, id, (task) => ({ ...task, rank }), now)
 }
 
 export function reduce(vault: Vault, command: Command, at: Date = new Date()): Vault {
@@ -183,11 +220,8 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
         return next
       }, now)
 
-    case 'rank': {
-      const rank = rankBetween(vault, command.id, command.beforeId)
-      if (rank === null) return vault
-      return rewrite(vault, command.id, (task) => ({ ...task, rank }), now)
-    }
+    case 'rank':
+      return reRankVault(vault, command.id, command.beforeId, now)
 
     case 'purge':
       return { ...vault, tasks: vault.tasks.filter((task) => task.id !== command.id) }

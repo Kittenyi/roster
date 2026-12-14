@@ -21,6 +21,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   select: []
+  reorder: []
 }>()
 
 const store = useTodoStore()
@@ -36,8 +37,10 @@ const menuOpen = ref(false)
 const menuTriggerRef = ref<HTMLElement | null>(null)
 const menuPopoverRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<Record<string, string>>({})
+const rowRef = ref<HTMLElement | null>(null)
 const dragging = ref(false)
-const dropPosition = ref<'above' | 'below' | null>(null)
+let justDraggedUntil = 0
+let cleanupDrag: (() => void) | null = null
 let openedDay = ''
 let openedTime = ''
 
@@ -119,6 +122,7 @@ watch(menuOpen, (open) => {
 })
 
 onBeforeUnmount(() => {
+  cleanupDrag?.()
   window.removeEventListener('pointerdown', onOutsidePointerDown, true)
   window.removeEventListener('keydown', onMenuKeydown)
   window.removeEventListener('scroll', onViewportChange, true)
@@ -187,39 +191,199 @@ function onEditKeydown(event: KeyboardEvent) {
   }
 }
 
-function onDragStart(event: DragEvent) {
-  dragging.value = true
-  event.dataTransfer?.setData('text/task-id', props.task.id)
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
-}
+function onPointerDown(event: PointerEvent) {
+  if (event.button !== 0) return
+  if (editing.value || props.selectable) return
+  if (props.task.bucket !== 'inbox' && props.task.bucket !== 'plan') return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('button, input, select, textarea, a, form, .task-menu')) return
+  const rowEl = rowRef.value
+  if (!rowEl) return
 
-function onDragOver(event: DragEvent) {
-  const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect()
-  if (!rect) return
-  dropPosition.value = event.clientY >= rect.top + rect.height / 2 ? 'below' : 'above'
-}
+  cleanupDrag?.()
 
-function onDragLeave() {
-  dropPosition.value = null
-}
+  const startX = event.clientX
+  const startY = event.clientY
+  const startRect = rowEl.getBoundingClientRect()
+  const offsetY = startY - startRect.top
+  const scrollContainer = (rowEl.closest('.floating-list, .task-list') as HTMLElement | null) ?? rowEl.parentElement
 
-function onDrop(event: DragEvent) {
-  const pos = dropPosition.value ?? 'above'
-  dropPosition.value = null
-  const id = event.dataTransfer?.getData('text/task-id')
-  if (!id || id === props.task.id) return
-  if (pos === 'below') {
-    const list = store.openTasks.filter((item) => item.id !== id)
-    const idx = list.findIndex((item) => item.id === props.task.id)
-    const nextId = idx >= 0 ? (list[idx + 1]?.id ?? null) : null
-    store.rank(id, nextId)
-  } else {
-    store.rank(id, props.task.id)
+  let started = false
+  let lastY = startY
+  let ghostEl: HTMLElement | null = null
+  let indicatorEl: HTMLDivElement | null = null
+  let scrollRaf = 0
+  let targetBeforeId: string | null | undefined = undefined
+  let changed = false
+
+  function updateDropTarget(clientY: number) {
+    if (!scrollContainer || !indicatorEl) return
+    const allRows = Array.from(scrollContainer.querySelectorAll<HTMLElement>('.task-row[data-task-id]'))
+    const isSameTier = (el: HTMLElement) =>
+      el.dataset.taskPinned === String(props.task.pinned) &&
+      el.dataset.taskWeight === String(props.task.weight)
+
+    const allTierRows = allRows.filter(isSameTier)
+    const origTierIdx = allTierRows.findIndex((el) => el.dataset.taskId === props.task.id)
+    const otherRows = allRows.filter((el) => el.dataset.taskId !== props.task.id)
+    const peers = otherRows.filter(isSameTier)
+
+    if (!peers.length) {
+      indicatorEl.style.display = 'none'
+      targetBeforeId = undefined
+      changed = false
+      return
+    }
+
+    let insertBeforePeer: HTMLElement | null = null
+    for (const peer of peers) {
+      const r = peer.getBoundingClientRect()
+      if (clientY < r.top + r.height / 2) {
+        insertBeforePeer = peer
+        break
+      }
+    }
+
+    let lineY = 0
+    let refRect: DOMRect
+    if (insertBeforePeer) {
+      targetBeforeId = insertBeforePeer.dataset.taskId ?? null
+      refRect = insertBeforePeer.getBoundingClientRect()
+      lineY = refRect.top - 1
+      const origNextPeerId = origTierIdx >= 0 ? (allTierRows[origTierIdx + 1]?.dataset.taskId ?? null) : undefined
+      changed = targetBeforeId !== origNextPeerId
+    } else {
+      const lastPeer = peers[peers.length - 1]
+      const lastIdxInOthers = otherRows.indexOf(lastPeer)
+      targetBeforeId = otherRows[lastIdxInOthers + 1]?.dataset.taskId ?? null
+      refRect = lastPeer.getBoundingClientRect()
+      lineY = refRect.bottom - 1
+      changed = origTierIdx !== allTierRows.length - 1
+    }
+
+    if (!changed) {
+      indicatorEl.style.display = 'none'
+      return
+    }
+
+    indicatorEl.style.display = 'block'
+    indicatorEl.style.top = `${Math.round(lineY)}px`
+    indicatorEl.style.left = `${Math.round(refRect.left + 4)}px`
+    indicatorEl.style.width = `${Math.max(40, Math.round(refRect.width - 8))}px`
   }
+
+  function autoScrollLoop() {
+    if (!started || !scrollContainer) return
+    if (scrollContainer.scrollHeight > scrollContainer.clientHeight) {
+      const cRect = scrollContainer.getBoundingClientRect()
+      const edge = 34
+      let delta = 0
+      if (lastY < cRect.top + edge) {
+        delta = -Math.ceil(((cRect.top + edge - lastY) / edge) * 7)
+      } else if (lastY > cRect.bottom - edge) {
+        delta = Math.ceil(((lastY - (cRect.bottom - edge)) / edge) * 7)
+      }
+      if (delta !== 0) {
+        const prev = scrollContainer.scrollTop
+        scrollContainer.scrollTop += delta
+        if (scrollContainer.scrollTop !== prev) updateDropTarget(lastY)
+      }
+    }
+    scrollRaf = window.requestAnimationFrame(autoScrollLoop)
+  }
+
+  function startDrag(clientY: number) {
+    if (!rowEl) return
+    started = true
+    dragging.value = true
+    closeMenu()
+    document.body.classList.add('is-reordering-tasks')
+
+    const clone = rowEl.cloneNode(true) as HTMLElement
+    clone.removeAttribute('data-task-id')
+    clone.classList.remove('is-dragging')
+    clone.classList.add('task-drag-ghost')
+    clone.style.left = `${Math.round(startRect.left)}px`
+    clone.style.width = `${Math.round(startRect.width)}px`
+    clone.style.height = `${Math.round(startRect.height)}px`
+    clone.style.top = `${Math.round(clientY - offsetY)}px`
+    document.body.appendChild(clone)
+    ghostEl = clone
+
+    const line = document.createElement('div')
+    line.className = 'task-drop-indicator'
+    line.style.display = 'none'
+    document.body.appendChild(line)
+    indicatorEl = line
+
+    scrollRaf = window.requestAnimationFrame(autoScrollLoop)
+  }
+
+  function onMove(moveEvent: PointerEvent) {
+    lastY = moveEvent.clientY
+    if (!started) {
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 5) return
+      startDrag(moveEvent.clientY)
+    }
+    moveEvent.preventDefault()
+    if (ghostEl) {
+      const minY = 6
+      const maxY = Math.max(minY, window.innerHeight - startRect.height - 6)
+      const clampedTop = Math.min(maxY, Math.max(minY, moveEvent.clientY - offsetY))
+      ghostEl.style.top = `${Math.round(clampedTop)}px`
+    }
+    updateDropTarget(moveEvent.clientY)
+  }
+
+  function finish(commit: boolean) {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onCancel)
+    window.removeEventListener('keydown', onKey)
+    if (scrollRaf) window.cancelAnimationFrame(scrollRaf)
+    scrollRaf = 0
+    ghostEl?.remove()
+    ghostEl = null
+    indicatorEl?.remove()
+    indicatorEl = null
+    cleanupDrag = null
+
+    if (started) {
+      document.body.classList.remove('is-reordering-tasks')
+      dragging.value = false
+      justDraggedUntil = Date.now() + 140
+      if (commit && changed && targetBeforeId !== undefined) {
+        emit('reorder')
+        store.rank(props.task.id, targetBeforeId)
+      }
+    }
+  }
+
+  function onUp() {
+    finish(true)
+  }
+
+  function onCancel() {
+    finish(false)
+  }
+
+  function onKey(keyEvent: KeyboardEvent) {
+    if (keyEvent.key === 'Escape') {
+      keyEvent.preventDefault()
+      finish(false)
+    }
+  }
+
+  cleanupDrag = () => finish(false)
+  window.addEventListener('pointermove', onMove, { passive: false })
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onCancel)
+  window.addEventListener('keydown', onKey)
 }
 
 /** 选择模式下整行都是点击区，但行内按钮照旧各管各的。 */
 function onRowClick(event: MouseEvent) {
+  if (Date.now() < justDraggedUntil) return
   if (!props.selectable) return
   const target = event.target as HTMLElement | null
   if (target?.closest('button, input, select, a, form')) return
@@ -229,14 +393,13 @@ function onRowClick(event: MouseEvent) {
 
 <template>
   <article
+    ref="rowRef"
     class="task-row"
-    :class="{ 'is-completed': settled, 'is-pinned': task.pinned && !settled, 'is-compact': compact, 'is-dragging': dragging, 'is-drop-above': dropPosition === 'above', 'is-drop-below': dropPosition === 'below', 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
-    :draggable="!editing && !selectable && (task.bucket === 'inbox' || task.bucket === 'plan')"
-    @dragstart="onDragStart"
-    @dragend="dragging = false; dropPosition = null"
-    @dragover.prevent="onDragOver"
-    @dragleave="onDragLeave"
-    @drop.prevent="onDrop"
+    :class="{ 'is-completed': settled, 'is-pinned': task.pinned && !settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
+    :data-task-id="task.id"
+    :data-task-pinned="String(task.pinned)"
+    :data-task-weight="String(task.weight)"
+    @pointerdown="onPointerDown"
     @dblclick="beginEdit"
     @click="onRowClick"
   >

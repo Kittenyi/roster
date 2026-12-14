@@ -165,6 +165,20 @@ describe('pin and rank', () => {
     const moved = reduce(vault, { type: 'rank', id: a.id, beforeId: null }, now)
     expect(moved.tasks.find((task) => task.id === a.id)!.rank).toBeGreaterThan(b.rank)
   })
+
+  it('reorders unpinned tasks cleanly even when pinned tasks have larger historical ranks', () => {
+    let vault = emptyVault(now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('背单词', now), origin: 'main' }, now)
+    vault = reduce(vault, { type: 'pin', id: vault.tasks[0].id }, now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('roversea', now), origin: 'main' }, now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('新任务', now), origin: 'main' }, now)
+    const [, roversea, newest] = vault.tasks
+    // Drag newest (currently first unpinned) after roversea (to the bottom)
+    const moved = reduce(vault, { type: 'rank', id: newest.id, beforeId: null }, now)
+    const unpinned = moved.tasks.filter((t) => !t.pinned).sort((x, y) => x.rank - y.rank)
+    expect(unpinned.map((t) => t.text)).toEqual(['roversea', '新任务'])
+    expect(unpinned[0].id).toBe(roversea.id)
+  })
 })
 
 describe('prefs and replace', () => {

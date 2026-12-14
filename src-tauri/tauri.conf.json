@@ -8,7 +8,7 @@
   },
   "package": {
     "productName": "册",
-    "version": "1.2.3"
+    "version": "1.2.4"
   },
   "tauri": {
     "allowlist": {
@@ -79,6 +79,7 @@
         "minHeight": 540,
         "center": true,
         "decorations": true,
+        "fileDropEnabled": false,
         "resizable": true,
         "transparent": false,
         "visible": true,
@@ -95,6 +96,7 @@
         "center": true,
         "alwaysOnTop": true,
         "decorations": false,
+        "fileDropEnabled": false,
         "focus": true,
         "resizable": false,
         "skipTaskbar": true,
@@ -113,6 +115,7 @@
         "acceptFirstMouse": true,
         "alwaysOnTop": true,
         "decorations": false,
+        "fileDropEnabled": false,
         "resizable": true,
         "skipTaskbar": true,
         "transparent": true,

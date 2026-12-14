@@ -422,9 +422,9 @@ onBeforeUnmount(() => {
               <span>待办</span>
               <span>{{ openTasks.length }}</span>
             </div>
-            <div class="task-list">
-              <TaskRow v-for="task in openTasks" :key="task.id" :task="task" />
-            </div>
+            <TransitionGroup name="task-pop" tag="div" class="task-list">
+              <TaskRow v-for="task in openTasks" :key="task.id" :task="task" @reorder="sortMode = 'smart'" />
+            </TransitionGroup>
           </section>
 
           <section v-if="doneTasks.length" class="task-section">
