@@ -293,7 +293,9 @@ function onOrbClick(event: MouseEvent) {
       </template>
 
       <div class="floating-list">
-        <TaskRow v-for="task in active" :key="task.id" :task="task" compact />
+        <TransitionGroup name="task-pop" tag="div">
+          <TaskRow v-for="task in active" :key="task.id" :task="task" compact />
+        </TransitionGroup>
         <div v-if="!active.length && !adding" class="floating-empty">
           <template v-if="!total">
             <span class="floating-empty__mark">册</span>

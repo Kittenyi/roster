@@ -83,7 +83,12 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
     case 'add': {
       const task = makeTask(command.draft, command.origin, at, command.day ?? null)
       if (!task) return vault
-      return { ...vault, tasks: [...vault.tasks, task] }
+      const minRank = vault.tasks.reduce((min, item) => Math.min(min, item.rank), task.rank)
+      const topTask: TaskRecord = {
+        ...task,
+        rank: vault.tasks.length ? minRank - 1000 : task.rank,
+      }
+      return { ...vault, tasks: [...vault.tasks, topTask] }
     }
 
     case 'toggle':
