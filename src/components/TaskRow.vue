@@ -193,6 +193,7 @@ function onEditKeydown(event: KeyboardEvent) {
 
 const LONG_PRESS_MS = 240
 const CANCEL_MOVE_PX = 8
+const GHOST_HEIGHT = 26
 
 function onPointerDown(event: PointerEvent) {
   if (event.button !== 0) return
@@ -208,7 +209,6 @@ function onPointerDown(event: PointerEvent) {
   const startX = event.clientX
   const startY = event.clientY
   let startRect = rowEl.getBoundingClientRect()
-  let offsetY = startY - startRect.top
   const scrollContainer = (rowEl.closest('.floating-list, .task-list') as HTMLElement | null) ?? rowEl.parentElement
 
   let started = false
@@ -299,7 +299,6 @@ function onPointerDown(event: PointerEvent) {
   function startDrag(clientY: number) {
     if (!rowEl || started) return
     startRect = rowEl.getBoundingClientRect()
-    offsetY = startY - startRect.top
     started = true
     dragging.value = true
     closeMenu()
@@ -309,10 +308,11 @@ function onPointerDown(event: PointerEvent) {
     clone.removeAttribute('data-task-id')
     clone.classList.remove('is-dragging')
     clone.classList.add('task-drag-ghost')
-    clone.style.left = `${Math.round(startRect.left)}px`
-    clone.style.width = `${Math.round(startRect.width)}px`
-    clone.style.height = `${Math.round(startRect.height)}px`
-    clone.style.top = `${Math.round(clientY - offsetY)}px`
+    const indent = 22
+    clone.style.left = `${Math.round(startRect.left + indent)}px`
+    clone.style.maxWidth = `${Math.max(120, Math.round(startRect.width - indent - 14))}px`
+    clone.style.height = `${GHOST_HEIGHT}px`
+    clone.style.top = `${Math.round(clientY - GHOST_HEIGHT / 2)}px`
     document.body.appendChild(clone)
     ghostEl = clone
 
@@ -337,8 +337,8 @@ function onPointerDown(event: PointerEvent) {
     moveEvent.preventDefault()
     if (ghostEl) {
       const minY = 6
-      const maxY = Math.max(minY, window.innerHeight - startRect.height - 6)
-      const clampedTop = Math.min(maxY, Math.max(minY, moveEvent.clientY - offsetY))
+      const maxY = Math.max(minY, window.innerHeight - GHOST_HEIGHT - 6)
+      const clampedTop = Math.min(maxY, Math.max(minY, moveEvent.clientY - GHOST_HEIGHT / 2))
       ghostEl.style.top = `${Math.round(clampedTop)}px`
     }
     updateDropTarget(moveEvent.clientY)
