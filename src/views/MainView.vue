@@ -52,7 +52,6 @@ const nav = [
   { key: 'today' as const, label: '今天' },
   { key: 'inbox' as const, label: '收集箱' },
   { key: 'all' as const, label: '全部' },
-  { key: 'completed' as const, label: '已完成' },
   { key: 'archived' as const, label: '归档' },
   { key: 'deleted' as const, label: '回收站' },
 ]

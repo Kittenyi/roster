@@ -87,7 +87,8 @@ describe('已完成批量删除', () => {
 
   it('offers the five retention windows on the trash view', async () => {
     const wrapper = mountMain()
-    await wrapper.findAll('.nav-tab').at(5)!.trigger('click')
+    const trashTab = wrapper.findAll('.nav-tab').find((tab) => tab.text().includes('回收站'))!
+    await trashTab.trigger('click')
     await nextTick()
     const options = wrapper.findAll('.retention-bar__options button')
     expect(options.map((button) => button.text())).toEqual(['1 天', '3 天', '7 天', '30 天', '60 天'])
