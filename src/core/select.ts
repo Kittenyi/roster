@@ -20,14 +20,21 @@ export function inboxTasks(vault: Vault): TaskRecord[] {
   return vault.tasks.filter((task) => task.bucket === 'inbox').sort(byRank)
 }
 
-/** 今天：排到今天还没做完的，加上今天完成或今天排期且已完成的。 */
+/** 今天：排到今天或过往未完成的（不自动下架），加上今天完成或今天排期且已完成的。 */
 export function todayTasks(vault: Vault, today: string = dayKey()): TaskRecord[] {
   return vault.tasks
     .filter((task) => {
-      if (task.bucket === 'plan') return task.plan.day === today
+      if (task.bucket === 'plan') return task.plan.day !== null && task.plan.day <= today
       if (task.bucket === 'done') return task.plan.day === today || dayOfIso(task.trail.done) === today
       return false
     })
+    .sort(byRank)
+}
+
+/** 过往日期遗留的未完成计划任务（非置顶、非每日固定），供次日打开时由用户选择保留或一键清除。 */
+export function carryoverTasks(vault: Vault, today: string = dayKey()): TaskRecord[] {
+  return vault.tasks
+    .filter((task) => task.bucket === 'plan' && task.plan.day !== null && task.plan.day < today)
     .sort(byRank)
 }
 

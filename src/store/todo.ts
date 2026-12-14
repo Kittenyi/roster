@@ -9,6 +9,7 @@ import { dayKey } from '@/core/clock'
 import { readDraft } from '@/core/parse'
 import { reduce, type Command, type EditPatch } from '@/core/reduce'
 import {
+  carryoverTasks as selectCarryover,
   doneTasks,
   inboxTasks,
   openTasks,
@@ -71,6 +72,12 @@ function summarizeUndo(vault: Vault, command: Command): { label: string; banner:
       return { label: '置顶状态变更', banner: false }
     case 'repeat':
       return { label: '每日固定设置变更', banner: false }
+    case 'keep-carryover':
+      return { label: '保留过往未完成任务', banner: false }
+    case 'clear-carryover': {
+      const count = selectCarryover(vault).length
+      return { label: `已清除 ${count || ''} 项过往未完成（已移入归档）`.replace('  ', ' '), banner: true }
+    }
     default:
       return null
   }
@@ -146,6 +153,7 @@ export const useTodoStore = defineStore('todo', () => {
   const openList = computed(() => openTasks(vault.value).map(toView))
   const inboxList = computed(() => inboxTasks(vault.value).map(toView))
   const todayList = computed(() => todayTasks(vault.value, today.value).map(toView))
+  const carryoverList = computed(() => selectCarryover(vault.value, today.value).map(toView))
   const doneList = computed(() => doneTasks(vault.value).map(toView))
   const shelfList = computed(() => shelfTasks(vault.value).map(toView))
   const trashList = computed(() => trashTasks(vault.value).map(toView))
@@ -303,6 +311,8 @@ export const useTodoStore = defineStore('todo', () => {
     dispatch({ type: 'repeat', id, repeat: current === 'daily' ? 'none' : 'daily' })
   }
   const rank = (id: string, beforeId: string | null) => dispatch({ type: 'rank', id, beforeId })
+  const keepCarryover = () => dispatch({ type: 'keep-carryover' })
+  const clearCarryover = () => dispatch({ type: 'clear-carryover' })
   const purge = (id: string) => dispatch({ type: 'purge', id })
 
   async function clearTrash() {
@@ -348,6 +358,7 @@ export const useTodoStore = defineStore('todo', () => {
     openTasks: openList,
     inboxTasks: inboxList,
     todayTasks: todayList,
+    carryoverTasks: carryoverList,
     doneTasks: doneList,
     shelfTasks: shelfList,
     trashTasks: trashList,
@@ -368,6 +379,8 @@ export const useTodoStore = defineStore('todo', () => {
     setRepeat,
     toggleDaily,
     rank,
+    keepCarryover,
+    clearCarryover,
     purge,
     clearTrash,
     undo,

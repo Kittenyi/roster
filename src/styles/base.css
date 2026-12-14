@@ -1315,3 +1315,74 @@ body.is-reordering-tasks * {
   background: var(--accent);
   box-shadow: 0 0 0 1.5px var(--surface);
 }
+
+.task-row__carryover {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.carryover-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+.carryover-bar--floating {
+  margin: 4px 12px 2px;
+  flex: 0 0 auto;
+}
+.carryover-bar--main {
+  margin-bottom: 18px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+}
+.carryover-bar__text strong {
+  color: var(--accent);
+  font-weight: 600;
+}
+.carryover-bar__actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.carryover-bar__keep,
+.carryover-bar__clear {
+  height: 23px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s;
+}
+.carryover-bar__keep {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+.carryover-bar__keep:hover {
+  opacity: .92;
+}
+.carryover-bar__clear {
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+}
+.carryover-bar__clear:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}

@@ -416,6 +416,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-if="activeView === 'today' && store.carryoverTasks.length" class="carryover-bar carryover-bar--main" role="region" aria-label="未完成任务处理">
+          <span class="carryover-bar__text">还有 <strong>{{ store.carryoverTasks.length }}</strong> 项之前未完成的待办</span>
+          <div class="carryover-bar__actions">
+            <button type="button" class="carryover-bar__keep" @click="store.keepCarryover()">保留到今天</button>
+            <button type="button" class="carryover-bar__clear" @click="store.clearCarryover()">一键清除</button>
+          </div>
+        </div>
+
         <div v-if="currentTasks.length" class="task-sections">
           <section v-if="openTasks.length" class="task-section">
             <div class="section-label">

@@ -228,3 +228,24 @@ describe('drop-many', () => {
     expect(after).not.toBe(vault)
   })
 })
+
+describe('carryover resolution', () => {
+  const nextDay = new Date(2026, 11, 12, 9, 0, 0)
+
+  it('keep-carryover moves overdue planned tasks to today', () => {
+    let vault = emptyVault(now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('今天 昨日遗留', now), origin: 'main' }, now)
+    const kept = reduce(vault, { type: 'keep-carryover' }, nextDay)
+    expect(kept.tasks[0].bucket).toBe('plan')
+    expect(kept.tasks[0].plan.day).toBe('2026-12-12')
+  })
+
+  it('clear-carryover shelves overdue planned tasks without deleting them', () => {
+    let vault = emptyVault(now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('今天 昨日遗留', now), origin: 'main' }, now)
+    vault = reduce(vault, { type: 'add', draft: readDraft('今天 今日新建', nextDay), origin: 'main' }, nextDay)
+    const cleared = reduce(vault, { type: 'clear-carryover' }, nextDay)
+    expect(cleared.tasks[0].bucket).toBe('shelf')
+    expect(cleared.tasks[1].bucket).toBe('plan')
+  })
+})

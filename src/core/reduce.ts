@@ -34,6 +34,8 @@ export type Command =
   | { type: 'pin'; id: string }
   | { type: 'repeat'; id: string; repeat: Repeat }
   | { type: 'rank'; id: string; beforeId: string | null }
+  | { type: 'keep-carryover' }
+  | { type: 'clear-carryover' }
   | { type: 'purge'; id: string }
   | { type: 'clear-trash' }
   | { type: 'restore'; tasks: TaskRecord[] }
@@ -222,6 +224,34 @@ export function reduce(vault: Vault, command: Command, at: Date = new Date()): V
 
     case 'rank':
       return reRankVault(vault, command.id, command.beforeId, now)
+
+    case 'keep-carryover': {
+      const today = dayKey(at)
+      let touched = false
+      const tasks = vault.tasks.map((task) => {
+        if (task.bucket !== 'plan' || !task.plan.day || task.plan.day >= today) return task
+        touched = true
+        return {
+          ...task,
+          plan: { day: today, minute: task.plan.minute },
+          rev: task.rev + 1,
+          trail: { ...task.trail, touched: now },
+        }
+      })
+      return touched ? { ...vault, tasks } : vault
+    }
+
+    case 'clear-carryover': {
+      const today = dayKey(at)
+      let touched = false
+      const tasks = vault.tasks.map((task) => {
+        if (task.bucket !== 'plan' || !task.plan.day || task.plan.day >= today) return task
+        touched = true
+        const shelved = settle(task, 'shelf', now)
+        return { ...shelved, rev: task.rev + 1, trail: { ...shelved.trail, touched: now } }
+      })
+      return touched ? { ...vault, tasks } : vault
+    }
 
     case 'purge':
       return { ...vault, tasks: vault.tasks.filter((task) => task.id !== command.id) }

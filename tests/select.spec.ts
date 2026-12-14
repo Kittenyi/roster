@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readDraft } from '@/core/parse'
 import { reduce } from '@/core/reduce'
-import { inboxTasks, openTasks, openTodayCount, todayTasks } from '@/core/select'
+import { carryoverTasks, inboxTasks, openTasks, openTodayCount, todayTasks } from '@/core/select'
 import { emptyVault } from '@/core/vault'
 import type { Vault } from '@/core/schema'
 
@@ -56,7 +56,14 @@ describe('todayTasks', () => {
 
   it('leaves out work finished on another day', () => {
     const vault = build(['明天 乙'])
-    expect(todayTasks(vault, '2026-12-20')).toEqual([])
+    const done = reduce(vault, { type: 'toggle', id: vault.tasks[0].id }, now)
+    expect(todayTasks(done, '2026-12-20')).toEqual([])
+  })
+
+  it('keeps unfinished work from previous days visible until user clears or keeps', () => {
+    const vault = build(['今天 昨日未完成', '明天 今日待办'])
+    expect(todayTasks(vault, '2026-12-12').map((t) => t.text)).toEqual(['昨日未完成', '今日待办'])
+    expect(carryoverTasks(vault, '2026-12-12').map((t) => t.text)).toEqual(['昨日未完成'])
   })
 })
 

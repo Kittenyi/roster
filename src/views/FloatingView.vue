@@ -139,7 +139,7 @@ function onPointerDown(event: PointerEvent) {
     orbDragStart = { x: event.clientX, y: event.clientY, screenX: event.screenX, screenY: event.screenY }
     return
   }
-  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"], .floating-opacity-bar, .task-row, .floating-list, .floating-completed, .floating-footer, .quick-add')) return
+  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"], .floating-opacity-bar, .carryover-bar, .task-row, .floating-list, .floating-completed, .floating-footer, .quick-add')) return
   if (target.closest('.floating-header, .floating-date, .floating-progress, .floating-empty')) {
     void beginWindowDrag()
   }
@@ -276,6 +276,14 @@ function onOrbClick(event: MouseEvent) {
           <span :style="{ width: `${doneRatio * 100}%` }"></span>
         </div>
       </template>
+
+      <div v-if="store.carryoverTasks.length" class="carryover-bar carryover-bar--floating" role="region" aria-label="未完成任务处理">
+        <span class="carryover-bar__text">还有 <strong>{{ store.carryoverTasks.length }}</strong> 项之前未完成</span>
+        <div class="carryover-bar__actions">
+          <button type="button" class="carryover-bar__keep" @click="store.keepCarryover()">保留</button>
+          <button type="button" class="carryover-bar__clear" @click="store.clearCarryover()">一键清除</button>
+        </div>
+      </div>
 
       <div class="floating-list">
         <TransitionGroup name="task-pop" tag="div">

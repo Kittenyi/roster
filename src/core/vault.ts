@@ -293,7 +293,21 @@ export function rollDailyTasks(vault: Vault, now: Date = new Date()): Vault {
   const when = stamp(now)
   let changed = false
   const tasks = vault.tasks.map((task) => {
-    if (task.repeat !== 'daily' || task.bucket === 'trash') return task
+    if (task.bucket === 'trash') return task
+
+    // 置顶且尚未完成的计划任务跨天自动顺延在今日顶部，不被次日「一键清除」误清。
+    if (task.repeat !== 'daily') {
+      if (task.pinned && task.bucket === 'plan' && task.plan.day !== null && task.plan.day < today) {
+        changed = true
+        return {
+          ...task,
+          plan: { day: today, minute: task.plan.minute },
+          rev: task.rev + 1,
+          trail: { ...task.trail, touched: when },
+        }
+      }
+      return task
+    }
 
     if (task.bucket === 'done' || task.bucket === 'shelf') {
       const doneDay = dayOfIso(task.trail.done) ?? task.plan.day ?? ''

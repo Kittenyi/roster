@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Archive, CalendarDays, Check, Clock3, Inbox, MoreHorizontal, Pin, Repeat, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
-import { minuteText, spokenDay } from '@/core/clock'
+import { minuteText, shiftDay, spokenDay } from '@/core/clock'
 import type { Repeat as RepeatMode, Weight } from '@/core/schema'
 import { useTodoStore, type TaskView } from '@/store/todo'
 import IconButton from './IconButton.vue'
@@ -131,6 +131,10 @@ onBeforeUnmount(() => {
 
 const settled = computed(() => props.task.done)
 const timeLabel = computed(() => (props.task.minute !== null ? minuteText(props.task.minute) : ''))
+const carryoverLabel = computed(() => {
+  if (settled.value || !props.task.day || props.task.day >= store.todayKey) return ''
+  return props.task.day === shiftDay(-1) ? '昨天' : spokenDay(props.task.day)
+})
 const meta = computed(() => {
   const parts: string[] = []
   if (props.task.minute !== null && props.task.day) {
@@ -505,6 +509,9 @@ function onRowClick(event: MouseEvent) {
           <span class="task-row__title">{{ task.text }}</span>
           <span v-if="task.repeat === 'daily'" class="task-row__repeat" title="每日固定：次日 00:00 自动回到待完成">
             <Repeat :size="10" />每天
+          </span>
+          <span v-else-if="compact && carryoverLabel" class="task-row__carryover" :title="`来自 ${carryoverLabel} 未完成`">
+            {{ carryoverLabel }}
           </span>
           <span v-if="task.weight" class="task-row__priority" :title="`优先级 P${task.weight}`">{{ '!'.repeat(task.weight) }}</span>
         </div>
