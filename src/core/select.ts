@@ -5,11 +5,11 @@
 import { dayKey, dayOfIso } from './clock'
 import { isOpen, type TaskRecord, type Vault } from './schema'
 
-/** 统一次序：置顶优先，其次紧急程度，最后手工次序。 */
+/** 统一次序：置顶优先，其次手工/新建次序（允许跨优先级自由拖拽），同 rank 时高优先级靠前。 */
 export function byRank(left: TaskRecord, right: TaskRecord): number {
   if (left.pinned !== right.pinned) return left.pinned ? -1 : 1
-  if (left.weight !== right.weight) return right.weight - left.weight
-  return left.rank - right.rank
+  if (left.rank !== right.rank) return left.rank - right.rank
+  return right.weight - left.weight
 }
 
 export function openTasks(vault: Vault): TaskRecord[] {

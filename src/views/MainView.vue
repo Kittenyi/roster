@@ -123,6 +123,7 @@ const currentTasks = computed<TaskView[]>(() => {
 
 const openTasks = computed(() => currentTasks.value.filter((task) => task.bucket === 'inbox' || task.bucket === 'plan'))
 const doneTasks = computed(() => currentTasks.value.filter((task) => task.bucket === 'done'))
+const todayDoneCount = computed(() => store.todayTasks.filter((task) => task.done).length)
 const activeFilterCount = computed(() => (
   Number(statusFilter.value !== 'all') + Number(priorityFilter.value !== 'all') + Number(pinnedOnly.value)
 ))
@@ -258,7 +259,11 @@ onBeforeUnmount(() => {
           @click="switchView(item.key)"
         >
           {{ item.label }}
-          <span v-if="item.key === 'today' && store.openTodayCount" class="nav-tab__count">{{ store.openTodayCount }}</span>
+          <span
+            v-if="item.key === 'today' && (store.openTodayCount || todayDoneCount)"
+            class="nav-tab__count"
+            :title="`今天待完成 ${store.openTodayCount} · 已完成 ${todayDoneCount}`"
+          >{{ store.openTodayCount }}<span v-if="todayDoneCount" class="nav-tab__count-done">+{{ todayDoneCount }}</span></span>
         </button>
       </nav>
 
@@ -305,7 +310,24 @@ onBeforeUnmount(() => {
         <div class="page-heading__text">
           <p class="eyebrow">{{ activeView === 'today' ? todayLabel : titles[activeView].eyebrow }}</p>
           <h1>{{ titles[activeView].title }}</h1>
-          <p class="page-heading__sub">{{ titles[activeView].subtitle }}</p>
+          <div v-if="activeView === 'today'" class="today-status-tabs" role="tablist" aria-label="今日任务状态">
+            <button
+              type="button"
+              :class="{ active: statusFilter === 'all' }"
+              @click="statusFilter = 'all'"
+            >待完成 + 已完成 <span>{{ store.todayTasks.length }}</span></button>
+            <button
+              type="button"
+              :class="{ active: statusFilter === 'open' }"
+              @click="statusFilter = 'open'"
+            >待完成 <span>{{ store.openTodayCount }}</span></button>
+            <button
+              type="button"
+              :class="{ active: statusFilter === 'completed' }"
+              @click="statusFilter = 'completed'"
+            >已完成 <span>{{ todayDoneCount }}</span></button>
+          </div>
+          <p v-else class="page-heading__sub">{{ titles[activeView].subtitle }}</p>
         </div>
         <div v-if="showList || activeView === 'archived' || activeView === 'deleted'" ref="actionsElement" class="page-heading__actions">
           <button
@@ -427,7 +449,7 @@ onBeforeUnmount(() => {
         <div v-if="currentTasks.length" class="task-sections">
           <section v-if="openTasks.length" class="task-section">
             <div class="section-label">
-              <span>待办</span>
+              <span>待完成</span>
               <span>{{ openTasks.length }}</span>
             </div>
             <TransitionGroup name="task-pop" tag="div" class="task-list">

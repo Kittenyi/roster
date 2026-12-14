@@ -1386,3 +1386,47 @@ body.is-reordering-tasks * {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+.nav-tab__count-done {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.today-status-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.today-status-tabs button {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color .15s, background .15s, color .15s;
+}
+.today-status-tabs button span {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+.today-status-tabs button:hover {
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.today-status-tabs button.active {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--ink);
+  font-weight: 500;
+}
+.today-status-tabs button.active span {
+  color: var(--accent);
+}

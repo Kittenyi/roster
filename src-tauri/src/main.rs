@@ -294,10 +294,14 @@ mod macos {
 
     static HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
     static PANEL_CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    static IME_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-    /// NSWindowStyleMaskNonactivatingPanel：点浮窗时不激活整个 App，避免把全屏空间切回主桌面。
+    /// NSWindowStyleMaskNonactivatingPanel：点浮窗时不激活整个 App，避免把全屏空间切回主桌面；
+    /// 当输入框聚焦时临时摘除此标志并单窗口激活进程，让 macOS 中文拼音输入法候选框正常挂接。
     const NONACTIVATING_PANEL_MASK: u64 = 1 << 7;
-    /// NSStatusWindowLevel：高于普通窗口和全屏应用内容层，又不压住系统弹窗菜单。
+    /// NSApplicationActivateIgnoringOtherApps（不带 ActivateAllWindows，避免把主窗口一起拉到前台）。
+    const NS_APP_ACTIVATE_IGNORING_OTHER_APPS: u64 = 1 << 1;
+    /// NSStatusWindowLevel：高于普通窗口和全屏应用内容层，又不压住系统弹窗菜单与输入法候选框。
     const FLOATING_LEVEL: i64 = 25;
 
     extern "C" fn panel_can_become_key(_: &Object, _: Sel) -> BOOL {
@@ -305,13 +309,21 @@ mod macos {
     }
 
     extern "C" fn panel_can_become_main(_: &Object, _: Sel) -> BOOL {
-        NO
+        if IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            YES
+        } else {
+            NO
+        }
     }
 
     extern "C" fn panel_set_style_mask(this: &mut Object, _: Sel, mask: u64) {
         use objc::{class, msg_send, sel, sel_impl};
         unsafe {
-            let masked = mask | NONACTIVATING_PANEL_MASK;
+            let masked = if IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+                mask & !NONACTIVATING_PANEL_MASK
+            } else {
+                mask | NONACTIVATING_PANEL_MASK
+            };
             let _: () = msg_send![super(this, class!(NSPanel)), setStyleMask: masked];
         }
     }
@@ -453,11 +465,68 @@ mod macos {
         }
     }
 
+    /// 切换浮窗输入法模式：
+    /// - `active = true`：输入框获焦时在主线程临时移除 NonactivatingPanel 掩码、仅激活当前浮窗并唤醒 NSTextInputContext，使中文输入法候选框正常弹出；
+    /// - `active = false`：结束输入或收起成球时恢复 NonactivatingPanel，保持点击不抢外部全屏焦点。
+    pub fn set_ime_mode<R: Runtime>(window: &Window<R>, active: bool, always_on_top: bool) {
+        use std::sync::atomic::Ordering;
+        IME_ACTIVE.store(active, Ordering::Relaxed);
+        let win = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            use objc::{class, msg_send, sel, sel_impl};
+            let Ok(raw) = win.ns_window() else { return };
+            if raw.is_null() {
+                return;
+            }
+            unsafe {
+                let ns = raw as *mut Object;
+                let _ = ensure_panel(ns);
+                let mask: u64 = msg_send![ns, styleMask];
+                let next_mask = if active {
+                    mask & !NONACTIVATING_PANEL_MASK
+                } else {
+                    mask | NONACTIVATING_PANEL_MASK
+                };
+                let _: () = msg_send![ns, setStyleMask: next_mask];
+
+                let behavior: u64 = (1 << 0) | (1 << 6) | (1 << 8);
+                let _: () = msg_send![ns, setCollectionBehavior: behavior];
+                let _: () = msg_send![ns, setHidesOnDeactivate: NO];
+                let _: () = msg_send![ns, setCanHide: NO];
+                let _: () = msg_send![ns, setFloatingPanel: if always_on_top { YES } else { NO }];
+                let level: i64 = if always_on_top { FLOATING_LEVEL } else { 0 };
+                let _: () = msg_send![ns, setLevel: level];
+
+                if active {
+                    let _: () = msg_send![ns, makeKeyAndOrderFront: nil];
+                    let _: () = msg_send![ns, makeMainWindow];
+                    let running_app: *mut Object =
+                        msg_send![class!(NSRunningApplication), currentApplication];
+                    if !running_app.is_null() {
+                        let _: BOOL = msg_send![
+                            running_app,
+                            activateWithOptions: NS_APP_ACTIVATE_IGNORING_OTHER_APPS
+                        ];
+                    }
+                    let _: () = msg_send![ns, makeKeyWindow];
+                    let responder: *mut Object = msg_send![ns, firstResponder];
+                    if !responder.is_null() {
+                        let ctx: *mut Object = msg_send![responder, inputContext];
+                        if !ctx.is_null() {
+                            let _: () = msg_send![ctx, activate];
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     /// 非激活 NSPanel 不会抢走前台 App 焦点，点回原本就处于激活状态的外部应用时不会触发失焦事件；
     /// 轮询全局鼠标按下边沿，点在展开后的浮窗矩形之外即通知前端收起成悬浮球。
     pub fn watch_outside_clicks(app: tauri::AppHandle) {
         std::thread::spawn(move || {
             use objc::{class, msg_send, sel, sel_impl};
+            use std::sync::atomic::Ordering;
             let mut was_down = false;
             loop {
                 std::thread::sleep(std::time::Duration::from_millis(45));
@@ -478,7 +547,19 @@ mod macos {
                                             && pt.y >= frame.origin.y
                                             && pt.y <= frame.origin.y + frame.size.height;
                                         if !inside {
-                                            let _ = window.emit("floating://outside-click", ());
+                                            if IME_ACTIVE.load(Ordering::Relaxed) {
+                                                // 输入法候选框或原生日期/下拉弹窗可能超出浮窗矩形，但不会让本进程失活；
+                                                // 只有真正点到外部应用使进程失活时才收起。
+                                                std::thread::sleep(std::time::Duration::from_millis(35));
+                                                let ns_app: *mut Object =
+                                                    msg_send![class!(NSApplication), sharedApplication];
+                                                let active: BOOL = msg_send![ns_app, isActive];
+                                                if active == NO {
+                                                    let _ = window.emit("floating://outside-click", ());
+                                                }
+                                            } else {
+                                                let _ = window.emit("floating://outside-click", ());
+                                            }
                                         }
                                     }
                                 }
@@ -655,6 +736,16 @@ fn orb_opacity(app: AppHandle, opacity: f64) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn orb_ime(app: AppHandle, active: bool, always_on_top: Option<bool>) -> Result<(), String> {
+    let window = app.get_window("floating").ok_or("悬浮窗不存在")?;
+    #[cfg(target_os = "macos")]
+    macos::set_ime_mode(&window, active, always_on_top.unwrap_or(true));
+    #[cfg(not(target_os = "macos"))]
+    let _ = (&window, active, always_on_top);
+    Ok(())
+}
+
+#[tauri::command]
 fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
     if let Some(window) = app.get_window("floating") {
         #[cfg(target_os = "macos")]
@@ -760,6 +851,7 @@ fn main() {
             orb_passthrough,
             orb_pinned,
             orb_opacity,
+            orb_ime,
             desktop_apply
         ])
         .build(tauri::generate_context!())

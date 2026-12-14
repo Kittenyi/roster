@@ -21,10 +21,15 @@ describe('openTasks', () => {
     expect(openTasks(vault).map((task) => task.text)).toEqual(['甲', '乙', '丙'])
   })
 
-  it('puts pinned records first and heavier weights above lighter ones', () => {
+  it('puts pinned records first, respects manual rank across weights, and breaks equal-rank ties by weight', () => {
     const vault = build(['轻', '!!! 重', '置顶'])
-    const pinned = reduce(vault, { type: 'pin', id: vault.tasks[2].id }, now)
+    const equalRank = { ...vault, tasks: vault.tasks.map((t) => ({ ...t, rank: 100 })) }
+    const pinned = reduce(equalRank, { type: 'pin', id: equalRank.tasks[2].id }, now)
     expect(openTasks(pinned).map((task) => task.text)).toEqual(['置顶', '重', '轻'])
+
+    // Dragging lighter task above heavier task wins over priority weight
+    const reordered = reduce(pinned, { type: 'rank', id: pinned.tasks[0].id, beforeId: pinned.tasks[1].id }, now)
+    expect(openTasks(reordered).map((task) => task.text)).toEqual(['置顶', '轻', '重'])
   })
 
   it('skips settled and dropped records', () => {

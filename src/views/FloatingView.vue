@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { AppWindow, ChevronDown, Contrast, Lock, Minus, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { beginWindowDrag, inDesktop, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
+import { beginWindowDrag, inDesktop, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbIme, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
@@ -16,6 +16,51 @@ let expanding = false
 let collapsing = false
 let stopFocusWatch: (() => void) | null = null
 let stopOutsideWatch: (() => void) | null = null
+let imeActive = false
+let imeSwitchingUntil = 0
+let blurTimer: number | undefined
+
+function isTextInput(el: Element | null): el is HTMLElement {
+  if (!el) return false
+  if (el instanceof HTMLTextAreaElement) return true
+  if (el instanceof HTMLInputElement) {
+    return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset'].includes(el.type)
+  }
+  return (el as HTMLElement).isContentEditable === true
+}
+
+async function syncIme(next: boolean, target?: HTMLElement) {
+  if (imeActive === next) return
+  imeActive = next
+  imeSwitchingUntil = Date.now() + 320
+  await orbIme(next, store.prefs.floatingAlwaysOnTop)
+  if (next && target && document.activeElement !== target) {
+    target.focus()
+  }
+}
+
+function onFocusIn(event: FocusEvent) {
+  if (orb.value) return
+  if (blurTimer !== undefined) {
+    window.clearTimeout(blurTimer)
+    blurTimer = undefined
+  }
+  const target = event.target as Element | null
+  if (isTextInput(target)) {
+    void syncIme(true, target)
+  }
+}
+
+function onFocusOut() {
+  if (!imeActive) return
+  if (blurTimer !== undefined) window.clearTimeout(blurTimer)
+  blurTimer = window.setTimeout(() => {
+    blurTimer = undefined
+    if (!isTextInput(document.activeElement)) {
+      void syncIme(false)
+    }
+  }, 50)
+}
 const shellStyle = computed(() => (inDesktop()
   ? { '--floating-opacity': store.prefs.floatingOpacity }
   : { '--floating-opacity': store.prefs.floatingOpacity, opacity: store.prefs.floatingOpacity }))
@@ -30,8 +75,7 @@ const total = computed(() => store.todayTasks.length)
 const doneRatio = computed(() => (total.value ? completed.value.length / total.value : 0))
 const headline = computed(() => {
   if (!total.value) return '还没有安排'
-  if (!active.value.length) return '今天已清空'
-  return `${active.value.length} 项待办`
+  return `${active.value.length} 待完成 · ${completed.value.length} 已完成`
 })
 const orbTitle = computed(() => {
   if (!total.value) return '今天还没有安排，点击添加'
@@ -54,6 +98,15 @@ async function expand() {
 async function collapseToOrb() {
   if (orb.value || collapsing || expanding) return
   collapsing = true
+  if (blurTimer !== undefined) {
+    window.clearTimeout(blurTimer)
+    blurTimer = undefined
+  }
+  if (imeActive) {
+    imeActive = false
+    imeSwitchingUntil = Date.now() + 320
+    void orbIme(false, store.prefs.floatingAlwaysOnTop)
+  }
   adding.value = false
   menuOpen.value = false
   opacityOpen.value = false
@@ -80,9 +133,15 @@ function onKeydown(event: KeyboardEvent) {
 
 onMounted(async () => {
   document.addEventListener('keydown', onKeydown)
+  document.addEventListener('focusin', onFocusIn)
+  document.addEventListener('focusout', onFocusOut)
   stopFocusWatch = await onWindowFocus((focused) => {
     if (!focused && !orb.value && !expanding) {
-      void collapseToOrb()
+      if (Date.now() < imeSwitchingUntil) return
+      window.setTimeout(() => {
+        if (Date.now() < imeSwitchingUntil || document.hasFocus()) return
+        if (!orb.value && !expanding) void collapseToOrb()
+      }, 70)
     }
   })
   stopOutsideWatch = await onFloatingOutsideClick(() => {
@@ -93,7 +152,10 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  if (blurTimer !== undefined) window.clearTimeout(blurTimer)
   document.removeEventListener('keydown', onKeydown)
+  document.removeEventListener('focusin', onFocusIn)
+  document.removeEventListener('focusout', onFocusOut)
   stopFocusWatch?.()
   stopOutsideWatch?.()
 })

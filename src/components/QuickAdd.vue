@@ -46,11 +46,12 @@ function submit(keepOpen = false) {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (event.isComposing || event.keyCode === 229) return
   if (event.key === 'Escape') {
     emit('cancel')
     return
   }
-  if (event.key === 'Enter' && !event.isComposing) {
+  if (event.key === 'Enter') {
     event.preventDefault()
     submit(event.shiftKey)
   }

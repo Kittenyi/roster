@@ -43,7 +43,7 @@ describe('window contract', () => {
 
 describe('desktop bridge contract', () => {
   it('uses the renamed commands on both sides', () => {
-    for (const name of ['vault_read', 'vault_write', 'vault_snapshot', 'vault_export', 'vault_import', 'desktop_apply', 'window_reveal', 'window_dismiss', 'orb_passthrough', 'orb_pinned', 'orb_opacity']) {
+    for (const name of ['vault_read', 'vault_write', 'vault_snapshot', 'vault_export', 'vault_import', 'desktop_apply', 'window_reveal', 'window_dismiss', 'orb_passthrough', 'orb_pinned', 'orb_opacity', 'orb_ime']) {
       expect(bridge).toContain(`'${name}'`)
       expect(rust).toContain(`fn ${name}`)
     }

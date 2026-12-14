@@ -81,7 +81,7 @@ function reRankVault(vault: Vault, id: string, beforeId: string | null, now: str
   const fullIndex = beforeId ? fullQueue.findIndex((task) => task.id === beforeId) : fullQueue.length
   if (fullIndex < 0) return vault
 
-  const sameTier = (task: TaskRecord) => task.pinned === moved.pinned && task.weight === moved.weight
+  const sameTier = (task: TaskRecord) => task.pinned === moved.pinned
   const beforeSlice = fullQueue.slice(0, fullIndex).filter(sameTier)
   const afterSlice = fullQueue.slice(fullIndex).filter(sameTier)
 

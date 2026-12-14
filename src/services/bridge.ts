@@ -125,6 +125,11 @@ export async function orbOpacity(opacity: number): Promise<void> {
   await call('orb_opacity', { opacity })
 }
 
+export async function orbIme(active: boolean, alwaysOnTop = true): Promise<void> {
+  if (!inDesktop()) return
+  await call('orb_ime', { active, alwaysOnTop })
+}
+
 /* -------------------------------- 悬浮球几何 ------------------------------- */
 
 interface Rect {

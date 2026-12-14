@@ -227,9 +227,7 @@ function onPointerDown(event: PointerEvent) {
   function updateDropTarget(clientY: number) {
     if (!scrollContainer || !indicatorEl) return
     const allRows = Array.from(scrollContainer.querySelectorAll<HTMLElement>('.task-row[data-task-id]'))
-    const isSameTier = (el: HTMLElement) =>
-      el.dataset.taskPinned === String(props.task.pinned) &&
-      el.dataset.taskWeight === String(props.task.weight)
+    const isSameTier = (el: HTMLElement) => el.dataset.taskPinned === String(props.task.pinned)
 
     const allTierRows = allRows.filter(isSameTier)
     const origTierIdx = allTierRows.findIndex((el) => el.dataset.taskId === props.task.id)
