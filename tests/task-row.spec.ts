@@ -80,9 +80,37 @@ describe('TaskRow', () => {
     const task = store.add('明天 交稿', 'main')!
     const row = mountRow(task)
     await row.find('[aria-label="更多操作"]').trigger('click')
-    const move = row.findAll('.task-menu__popover button').find((button) => button.text().includes('移到收集箱'))
-    await move!.trigger('click')
+    const move = Array.from(document.body.querySelectorAll('.task-menu__popover button')).find((button) =>
+      button.textContent?.includes('移到收集箱'),
+    ) as HTMLButtonElement | undefined
+    expect(move).toBeTruthy()
+    move!.click()
+    await row.vm.$nextTick()
     expect(store.inboxTasks[0].id).toBe(task.id)
+    row.unmount()
+  })
+
+  it('flips the task menu upward when near the bottom of the viewport', async () => {
+    const task = store.add('底部任务', 'main')!
+    const row = mountRow(task)
+    const triggerWrap = row.find('.task-menu').element as HTMLElement
+    vi.spyOn(triggerWrap, 'getBoundingClientRect').mockReturnValue({
+      top: 400,
+      bottom: 426,
+      left: 280,
+      right: 306,
+      width: 26,
+      height: 26,
+      x: 280,
+      y: 400,
+      toJSON: () => ({}),
+    })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 440 })
+    await row.find('[aria-label="更多操作"]').trigger('click')
+    const popover = document.body.querySelector('.task-menu__popover') as HTMLElement | null
+    expect(popover).toBeTruthy()
+    expect(Number.parseFloat(popover!.style.top)).toBeLessThan(400)
+    row.unmount()
   })
 
   it('shows the clock time in compact mode', () => {

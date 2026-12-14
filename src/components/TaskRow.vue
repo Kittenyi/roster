@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Archive, CalendarDays, Check, Clock3, Inbox, MoreHorizontal, Pin, Repeat, RotateCcw, Sun, Trash2 } from 'lucide-vue-next'
 import { minuteText, spokenDay } from '@/core/clock'
 import type { Repeat as RepeatMode, Weight } from '@/core/schema'
@@ -33,9 +33,96 @@ const draftRepeat = ref<RepeatMode>('none')
 const draftPinned = ref(false)
 const editInput = ref<HTMLInputElement | null>(null)
 const menuOpen = ref(false)
+const menuTriggerRef = ref<HTMLElement | null>(null)
+const menuPopoverRef = ref<HTMLElement | null>(null)
+const menuStyle = ref<Record<string, string>>({})
 const dragging = ref(false)
 let openedDay = ''
 let openedTime = ''
+
+function closeMenu() {
+  menuOpen.value = false
+}
+
+function positionMenu() {
+  const trigger = menuTriggerRef.value
+  if (!trigger) return
+  const rect = trigger.getBoundingClientRect()
+  const popHeight = menuPopoverRef.value?.offsetHeight || 220
+  const margin = 8
+  const gap = 4
+  const spaceBelow = window.innerHeight - rect.bottom - margin
+  const spaceAbove = rect.top - margin
+
+  let top: number
+  if (spaceBelow >= popHeight) {
+    top = rect.bottom + gap
+  } else if (spaceAbove >= popHeight) {
+    top = rect.top - popHeight - gap
+  } else if (spaceAbove > spaceBelow) {
+    top = Math.max(margin, rect.top - popHeight - gap)
+  } else {
+    top = Math.max(margin, window.innerHeight - popHeight - margin)
+  }
+
+  const right = Math.max(margin, window.innerWidth - rect.right)
+  menuStyle.value = {
+    position: 'fixed',
+    top: `${Math.round(top)}px`,
+    right: `${Math.round(right)}px`,
+    left: 'auto',
+    bottom: 'auto',
+    maxHeight: `${Math.max(120, window.innerHeight - margin * 2)}px`,
+    overflowY: 'auto',
+  }
+}
+
+async function toggleMenu() {
+  if (menuOpen.value) {
+    closeMenu()
+    return
+  }
+  positionMenu()
+  menuOpen.value = true
+  await nextTick()
+  positionMenu()
+}
+
+function onOutsidePointerDown(event: PointerEvent) {
+  const target = event.target as Node | null
+  if (!target) return
+  if (menuTriggerRef.value?.contains(target) || menuPopoverRef.value?.contains(target)) return
+  closeMenu()
+}
+
+function onMenuKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape') closeMenu()
+}
+
+function onViewportChange() {
+  if (menuOpen.value) closeMenu()
+}
+
+watch(menuOpen, (open) => {
+  if (open) {
+    window.addEventListener('pointerdown', onOutsidePointerDown, true)
+    window.addEventListener('keydown', onMenuKeydown)
+    window.addEventListener('scroll', onViewportChange, true)
+    window.addEventListener('resize', onViewportChange)
+  } else {
+    window.removeEventListener('pointerdown', onOutsidePointerDown, true)
+    window.removeEventListener('keydown', onMenuKeydown)
+    window.removeEventListener('scroll', onViewportChange, true)
+    window.removeEventListener('resize', onViewportChange)
+  }
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', onOutsidePointerDown, true)
+  window.removeEventListener('keydown', onMenuKeydown)
+  window.removeEventListener('scroll', onViewportChange, true)
+  window.removeEventListener('resize', onViewportChange)
+})
 
 const settled = computed(() => props.task.done)
 const timeLabel = computed(() => (props.task.minute !== null ? minuteText(props.task.minute) : ''))
@@ -247,31 +334,39 @@ function onRowClick(event: MouseEvent) {
         >
           <Repeat :size="13" />
         </IconButton>
-        <div class="task-menu">
-          <IconButton label="更多操作" size="small" @click="menuOpen = !menuOpen">
+        <div ref="menuTriggerRef" class="task-menu">
+          <IconButton label="更多操作" size="small" @click.stop="toggleMenu">
             <MoreHorizontal :size="16" />
           </IconButton>
-          <div v-if="menuOpen" class="task-menu__popover" @mouseleave="menuOpen = false">
-            <button type="button" @click="beginEdit">编辑</button>
-            <button type="button" @click="store.pin(task.id); menuOpen = false">
-              <Pin :size="13" />{{ task.pinned ? '取消置顶' : '置顶任务' }}
-            </button>
-            <button type="button" @click="store.toggleDaily(task.id); menuOpen = false">
-              <Repeat :size="13" />{{ task.repeat === 'daily' ? '取消每日固定' : '设为每日固定' }}
-            </button>
-            <button v-if="task.bucket === 'plan'" type="button" @click="store.move(task.id, 'inbox'); menuOpen = false">
-              <Inbox :size="13" />移到收集箱
-            </button>
-            <button v-else-if="task.bucket === 'inbox'" type="button" @click="store.move(task.id, 'today'); menuOpen = false">
-              <Sun :size="13" />移到今天
-            </button>
-            <button type="button" @click="store.shelve(task.id); menuOpen = false">
-              <Archive :size="13" />归档
-            </button>
-            <button type="button" class="danger" @click="store.drop(task.id); menuOpen = false">
-              <Trash2 :size="13" />删除
-            </button>
-          </div>
+          <Teleport to="body">
+            <div
+              v-if="menuOpen"
+              ref="menuPopoverRef"
+              class="task-menu__popover"
+              :style="menuStyle"
+              @mouseleave="closeMenu"
+            >
+              <button type="button" @click="beginEdit">编辑</button>
+              <button type="button" @click="store.pin(task.id); closeMenu()">
+                <Pin :size="13" />{{ task.pinned ? '取消置顶' : '置顶任务' }}
+              </button>
+              <button type="button" @click="store.toggleDaily(task.id); closeMenu()">
+                <Repeat :size="13" />{{ task.repeat === 'daily' ? '取消每日固定' : '设为每日固定' }}
+              </button>
+              <button v-if="task.bucket === 'plan'" type="button" @click="store.move(task.id, 'inbox'); closeMenu()">
+                <Inbox :size="13" />移到收集箱
+              </button>
+              <button v-else-if="task.bucket === 'inbox'" type="button" @click="store.move(task.id, 'today'); closeMenu()">
+                <Sun :size="13" />移到今天
+              </button>
+              <button type="button" @click="store.shelve(task.id); closeMenu()">
+                <Archive :size="13" />归档
+              </button>
+              <button type="button" class="danger" @click="store.drop(task.id); closeMenu()">
+                <Trash2 :size="13" />删除
+              </button>
+            </div>
+          </Teleport>
         </div>
       </template>
     </div>

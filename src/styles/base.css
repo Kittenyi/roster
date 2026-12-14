@@ -523,7 +523,7 @@ kbd {
 .task-menu { position: relative; }
 .task-menu__popover, .floating-menu {
   position: absolute;
-  z-index: 30;
+  z-index: 200;
   right: 0;
   top: 27px;
   min-width: 138px;
