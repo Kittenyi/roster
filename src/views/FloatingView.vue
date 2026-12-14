@@ -119,27 +119,14 @@ function finishAdd() {
   adding.value = false
 }
 
-/* 整框长按拖动：按钮、输入框等交互元素除外；标题/日期/空白处按下即拖，列表行需按住片刻。 */
-let holdTimer: number | undefined
+/* 窗口拖动：仅标题栏、日期区与空白态可拖动窗口；任务列表区留给任务本身的长按排序与点击。 */
 /* 悬浮球单独处理：移动超过阈值才拖动，拖完松手不触发点击展开。 */
 let orbDragStart: { x: number; y: number; screenX: number; screenY: number } | null = null
 let orbDragged = false
 let orbDraggedUntil = 0
 
 function clearHold() {
-  if (holdTimer !== undefined) {
-    window.clearTimeout(holdTimer)
-    holdTimer = undefined
-  }
   orbDragStart = null
-}
-
-function scheduleHold() {
-  clearHold()
-  holdTimer = window.setTimeout(() => {
-    holdTimer = undefined
-    void beginWindowDrag()
-  }, 160)
 }
 
 function onPointerDown(event: PointerEvent) {
@@ -152,12 +139,10 @@ function onPointerDown(event: PointerEvent) {
     orbDragStart = { x: event.clientX, y: event.clientY, screenX: event.screenX, screenY: event.screenY }
     return
   }
-  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"], .floating-opacity-bar')) return
+  if (target.closest('button, input, textarea, select, a, summary, [contenteditable="true"], .floating-opacity-bar, .task-row, .floating-list, .floating-completed, .floating-footer, .quick-add')) return
   if (target.closest('.floating-header, .floating-date, .floating-progress, .floating-empty')) {
     void beginWindowDrag()
-    return
   }
-  scheduleHold()
 }
 
 function onPointerMove(event: PointerEvent) {

@@ -191,12 +191,15 @@ function onEditKeydown(event: KeyboardEvent) {
   }
 }
 
+const LONG_PRESS_MS = 240
+const CANCEL_MOVE_PX = 8
+
 function onPointerDown(event: PointerEvent) {
   if (event.button !== 0) return
   if (editing.value || props.selectable) return
   if (props.task.bucket !== 'inbox' && props.task.bucket !== 'plan') return
   const target = event.target as HTMLElement | null
-  if (target?.closest('button, input, select, textarea, a, form, .task-menu')) return
+  if (target?.closest('.task-row__actions, .task-check, .task-select, button, input, select, textarea, a, form, .task-menu')) return
   const rowEl = rowRef.value
   if (!rowEl) return
 
@@ -204,11 +207,12 @@ function onPointerDown(event: PointerEvent) {
 
   const startX = event.clientX
   const startY = event.clientY
-  const startRect = rowEl.getBoundingClientRect()
-  const offsetY = startY - startRect.top
+  let startRect = rowEl.getBoundingClientRect()
+  let offsetY = startY - startRect.top
   const scrollContainer = (rowEl.closest('.floating-list, .task-list') as HTMLElement | null) ?? rowEl.parentElement
 
   let started = false
+  let holdTimer = 0
   let lastY = startY
   let ghostEl: HTMLElement | null = null
   let indicatorEl: HTMLDivElement | null = null
@@ -293,7 +297,9 @@ function onPointerDown(event: PointerEvent) {
   }
 
   function startDrag(clientY: number) {
-    if (!rowEl) return
+    if (!rowEl || started) return
+    startRect = rowEl.getBoundingClientRect()
+    offsetY = startY - startRect.top
     started = true
     dragging.value = true
     closeMenu()
@@ -316,14 +322,17 @@ function onPointerDown(event: PointerEvent) {
     document.body.appendChild(line)
     indicatorEl = line
 
+    updateDropTarget(clientY)
     scrollRaf = window.requestAnimationFrame(autoScrollLoop)
   }
 
   function onMove(moveEvent: PointerEvent) {
     lastY = moveEvent.clientY
     if (!started) {
-      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < 5) return
-      startDrag(moveEvent.clientY)
+      if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) > CANCEL_MOVE_PX) {
+        finish(false)
+      }
+      return
     }
     moveEvent.preventDefault()
     if (ghostEl) {
@@ -335,11 +344,20 @@ function onPointerDown(event: PointerEvent) {
     updateDropTarget(moveEvent.clientY)
   }
 
+  function onScrollBeforeStart() {
+    if (!started) finish(false)
+  }
+
   function finish(commit: boolean) {
+    if (holdTimer) {
+      window.clearTimeout(holdTimer)
+      holdTimer = 0
+    }
     window.removeEventListener('pointermove', onMove)
     window.removeEventListener('pointerup', onUp)
     window.removeEventListener('pointercancel', onCancel)
     window.removeEventListener('keydown', onKey)
+    scrollContainer?.removeEventListener('scroll', onScrollBeforeStart)
     if (scrollRaf) window.cancelAnimationFrame(scrollRaf)
     scrollRaf = 0
     ghostEl?.remove()
@@ -375,10 +393,16 @@ function onPointerDown(event: PointerEvent) {
   }
 
   cleanupDrag = () => finish(false)
+  holdTimer = window.setTimeout(() => {
+    holdTimer = 0
+    startDrag(lastY)
+  }, LONG_PRESS_MS)
+
   window.addEventListener('pointermove', onMove, { passive: false })
   window.addEventListener('pointerup', onUp)
   window.addEventListener('pointercancel', onCancel)
   window.addEventListener('keydown', onKey)
+  scrollContainer?.addEventListener('scroll', onScrollBeforeStart, { passive: true })
 }
 
 /** 选择模式下整行都是点击区，但行内按钮照旧各管各的。 */
@@ -421,6 +445,9 @@ function onRowClick(event: MouseEvent) {
       :class="{ 'is-checked': settled }"
       :aria-label="settled ? '恢复任务' : '完成任务'"
       :disabled="editing"
+      @pointerdown.stop
+      @mousedown.stop
+      @dblclick.stop
       @click="store.toggle(task.id)"
     >
       <span v-if="settled">✓</span>
@@ -493,7 +520,13 @@ function onRowClick(event: MouseEvent) {
 
     <span v-if="compact && timeLabel && !editing" class="task-row__time">{{ timeLabel }}</span>
 
-    <div v-if="showActions && !editing && !selectable" class="task-row__actions">
+    <div
+      v-if="showActions && !editing && !selectable"
+      class="task-row__actions"
+      @pointerdown.stop
+      @mousedown.stop
+      @dblclick.stop
+    >
       <IconButton
         v-if="task.bucket === 'shelf' || task.bucket === 'trash'"
         label="恢复"

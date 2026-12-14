@@ -119,43 +119,64 @@ describe('TaskRow', () => {
     expect(row.find('.task-row__time').text()).toBe('15:00')
   })
 
-  it('reorders tasks via pointer drag with an opaque floating ghost', async () => {
-    store.add('底层任务', 'main')
-    store.add('顶层新任务', 'main')
-    const [top, bottom] = store.openTasks
-    expect(top.text).toBe('顶层新任务')
+  it('reorders tasks only after long-pressing, and keeps action buttons click-only', async () => {
+    vi.useFakeTimers()
+    try {
+      store.add('底层任务', 'main')
+      store.add('顶层新任务', 'main')
+      const [top, bottom] = store.openTasks
+      expect(top.text).toBe('顶层新任务')
 
-    const container = document.createElement('div')
-    container.className = 'floating-list'
-    document.body.appendChild(container)
+      const container = document.createElement('div')
+      container.className = 'floating-list'
+      document.body.appendChild(container)
 
-    const topMount = mount(TaskRow, { props: { task: top, compact: true }, attachTo: container })
-    const bottomMount = mount(TaskRow, { props: { task: bottom, compact: true }, attachTo: container })
+      const topMount = mount(TaskRow, { props: { task: top, compact: true }, attachTo: container })
+      const bottomMount = mount(TaskRow, { props: { task: bottom, compact: true }, attachTo: container })
 
-    const topEl = topMount.find('.task-row').element as HTMLElement
-    const bottomEl = bottomMount.find('.task-row').element as HTMLElement
-    vi.spyOn(topEl, 'getBoundingClientRect').mockReturnValue({
-      top: 100, bottom: 136, left: 20, right: 300, width: 280, height: 36, x: 20, y: 100, toJSON: () => ({}),
-    })
-    vi.spyOn(bottomEl, 'getBoundingClientRect').mockReturnValue({
-      top: 140, bottom: 176, left: 20, right: 300, width: 280, height: 36, x: 20, y: 140, toJSON: () => ({}),
-    })
+      const topEl = topMount.find('.task-row').element as HTMLElement
+      const bottomEl = bottomMount.find('.task-row').element as HTMLElement
+      vi.spyOn(topEl, 'getBoundingClientRect').mockReturnValue({
+        top: 100, bottom: 136, left: 20, right: 300, width: 280, height: 36, x: 20, y: 100, toJSON: () => ({}),
+      })
+      vi.spyOn(bottomEl, 'getBoundingClientRect').mockReturnValue({
+        top: 140, bottom: 176, left: 20, right: 300, width: 280, height: 36, x: 20, y: 140, toJSON: () => ({}),
+      })
 
-    topEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 80, clientY: 118 }))
-    window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 170 }))
-    await topMount.vm.$nextTick()
+      // 1. Immediate movement without holding cancels drag (e.g. normal swipe/move)
+      topEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 80, clientY: 118 }))
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 170 }))
+      vi.advanceTimersByTime(300)
+      expect(document.body.querySelector('.task-drag-ghost')).toBeNull()
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
 
-    expect(document.body.querySelector('.task-drag-ghost')).toBeTruthy()
-    expect(document.body.querySelector('.task-drop-indicator')).toBeTruthy()
+      // 2. Long-pressing on the right-side action buttons never enters drag mode
+      const actionsEl = topMount.find('.task-row__actions').element as HTMLElement
+      actionsEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 270, clientY: 118 }))
+      vi.advanceTimersByTime(300)
+      expect(document.body.querySelector('.task-drag-ghost')).toBeNull()
 
-    window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 80, clientY: 170 }))
-    await topMount.vm.$nextTick()
+      // 3. Long-pressing on the task row lifts it into drag state, then moving & releasing reorders
+      topEl.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 80, clientY: 118 }))
+      expect(document.body.querySelector('.task-drag-ghost')).toBeNull()
+      vi.advanceTimersByTime(250)
+      await topMount.vm.$nextTick()
+      expect(document.body.querySelector('.task-drag-ghost')).toBeTruthy()
 
-    expect(document.body.querySelector('.task-drag-ghost')).toBeNull()
-    expect(store.openTasks.map((t) => t.text)).toEqual(['底层任务', '顶层新任务'])
+      window.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 80, clientY: 170 }))
+      expect(document.body.querySelector('.task-drop-indicator')).toBeTruthy()
 
-    topMount.unmount()
-    bottomMount.unmount()
-    container.remove()
+      window.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 80, clientY: 170 }))
+      await topMount.vm.$nextTick()
+
+      expect(document.body.querySelector('.task-drag-ghost')).toBeNull()
+      expect(store.openTasks.map((t) => t.text)).toEqual(['底层任务', '顶层新任务'])
+
+      topMount.unmount()
+      bottomMount.unmount()
+      container.remove()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

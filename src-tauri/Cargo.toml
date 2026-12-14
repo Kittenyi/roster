@@ -1,6 +1,6 @@
 [package]
 name = "roster"
-version = "1.2.4"
+version = "1.2.5"
 description = "册 Roster — 纸感、克制的 macOS 悬浮待办"
 authors = ["Kittenyi"]
 edition = "2021"

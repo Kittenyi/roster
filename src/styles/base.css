@@ -504,8 +504,9 @@ kbd {
 .task-row__edit-actions .task-row__save { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
 .task-row__edit-actions button:disabled { opacity: .4; cursor: not-allowed; }
 
-.task-row__actions { display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .16s; }
+.task-row__actions { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; opacity: 0; transition: opacity .16s; }
 .task-row:hover .task-row__actions { opacity: 1; }
+body.is-reordering-tasks .task-row__actions { opacity: 0 !important; pointer-events: none !important; }
 .task-row__time {
   flex: 0 0 auto;
   padding-right: 2px;
@@ -1255,16 +1256,28 @@ body.is-reordering-tasks * {
   user-select: none !important;
 }
 
+@keyframes task-drag-lift {
+  from {
+    transform: scale(1);
+    box-shadow: 0 4px 12px rgba(24, 19, 14, .08);
+  }
+  to {
+    transform: scale(1.02);
+    box-shadow: 0 16px 34px rgba(24, 19, 14, .20), 0 4px 10px rgba(24, 19, 14, .09);
+  }
+}
+
 .task-drag-ghost {
   position: fixed;
   z-index: 9999;
   margin: 0;
   pointer-events: none;
   background: var(--surface) !important;
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line)) !important;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--line)) !important;
   border-radius: 9px !important;
-  box-shadow: 0 14px 32px rgba(24, 19, 14, .18), 0 3px 8px rgba(24, 19, 14, .08);
-  transform: scale(1.012);
+  box-shadow: 0 16px 34px rgba(24, 19, 14, .20), 0 4px 10px rgba(24, 19, 14, .09);
+  transform: scale(1.02);
+  animation: task-drag-lift .16s cubic-bezier(.22, 1, .36, 1);
 }
 .task-drag-ghost .task-row__actions { display: none !important; }
 .task-drag-ghost.is-compact { padding-left: 10px; padding-right: 10px; }
