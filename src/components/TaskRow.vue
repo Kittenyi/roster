@@ -37,6 +37,7 @@ const menuTriggerRef = ref<HTMLElement | null>(null)
 const menuPopoverRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<Record<string, string>>({})
 const dragging = ref(false)
+const dropPosition = ref<'above' | 'below' | null>(null)
 let openedDay = ''
 let openedTime = ''
 
@@ -192,9 +193,29 @@ function onDragStart(event: DragEvent) {
   if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
 }
 
+function onDragOver(event: DragEvent) {
+  const rect = (event.currentTarget as HTMLElement | null)?.getBoundingClientRect()
+  if (!rect) return
+  dropPosition.value = event.clientY >= rect.top + rect.height / 2 ? 'below' : 'above'
+}
+
+function onDragLeave() {
+  dropPosition.value = null
+}
+
 function onDrop(event: DragEvent) {
+  const pos = dropPosition.value ?? 'above'
+  dropPosition.value = null
   const id = event.dataTransfer?.getData('text/task-id')
-  if (id && id !== props.task.id) store.rank(id, props.task.id)
+  if (!id || id === props.task.id) return
+  if (pos === 'below') {
+    const list = store.openTasks.filter((item) => item.id !== id)
+    const idx = list.findIndex((item) => item.id === props.task.id)
+    const nextId = idx >= 0 ? (list[idx + 1]?.id ?? null) : null
+    store.rank(id, nextId)
+  } else {
+    store.rank(id, props.task.id)
+  }
 }
 
 /** 选择模式下整行都是点击区，但行内按钮照旧各管各的。 */
@@ -209,11 +230,12 @@ function onRowClick(event: MouseEvent) {
 <template>
   <article
     class="task-row"
-    :class="{ 'is-completed': settled, 'is-pinned': task.pinned && !settled, 'is-compact': compact, 'is-dragging': dragging, 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
+    :class="{ 'is-completed': settled, 'is-pinned': task.pinned && !settled, 'is-compact': compact, 'is-dragging': dragging, 'is-drop-above': dropPosition === 'above', 'is-drop-below': dropPosition === 'below', 'is-editing': editing, 'is-selectable': selectable, 'is-selected': selectable && selected }"
     :draggable="!editing && !selectable && (task.bucket === 'inbox' || task.bucket === 'plan')"
     @dragstart="onDragStart"
-    @dragend="dragging = false"
-    @dragover.prevent
+    @dragend="dragging = false; dropPosition = null"
+    @dragover.prevent="onDragOver"
+    @dragleave="onDragLeave"
     @drop.prevent="onDrop"
     @dblclick="beginEdit"
     @click="onRowClick"

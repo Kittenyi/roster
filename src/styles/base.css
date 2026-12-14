@@ -1243,3 +1243,6 @@ kbd {
 }
 .retention-bar__options button:hover { border-color: var(--line-strong); color: var(--ink); }
 .retention-bar__options button.active { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+
+.task-row.is-drop-above { box-shadow: inset 0 2px 0 var(--accent); }
+.task-row.is-drop-below { box-shadow: inset 0 -2px 0 var(--accent); }

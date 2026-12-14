@@ -71,9 +71,12 @@ function rankBetween(vault: Vault, id: string, beforeId: string | null): number 
   const queue = openTasks(vault).filter((task) => task.id !== id)
   const index = beforeId ? queue.findIndex((task) => task.id === beforeId) : queue.length
   if (index < 0) return null
-  const above = queue[index - 1]?.rank ?? 0
-  const below = queue[index]?.rank ?? above + 2000
-  return above + (below - above) / 2
+  const below = queue[index]?.rank
+  const above = queue[index - 1]?.rank
+  if (above !== undefined && below !== undefined) return above + (below - above) / 2
+  if (below !== undefined) return below - 2000
+  if (above !== undefined) return above + 2000
+  return 0
 }
 
 export function reduce(vault: Vault, command: Command, at: Date = new Date()): Vault {
