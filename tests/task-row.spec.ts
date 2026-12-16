@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createPinia, setActivePinia } from 'pinia'
 
 vi.mock('@/services/bridge', () => ({
@@ -37,6 +38,41 @@ describe('TaskRow', () => {
     const row = mountRow(task)
     expect(row.find('.task-row__title').text()).toBe('修线上问题')
     expect(row.find('.task-row__priority').text()).toBe('!!!')
+  })
+
+  it('shows the full title in a tooltip only when the row truncates it', async () => {
+    const task = store.add('一个很长很长很长的任务标题，长到在浮窗里一定会被省略号截断', 'main')!
+    const row = mountRow(task)
+    const line = row.find('.task-row__title-line')
+    const title = row.find('.task-row__title').element as HTMLElement
+    Object.defineProperty(title, 'scrollWidth', { value: 400, configurable: true })
+    Object.defineProperty(title, 'clientWidth', { value: 120, configurable: true })
+
+    await line.trigger('pointerenter')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await nextTick()
+    expect(document.body.querySelector('.task-tooltip')?.textContent).toBe(task.text)
+
+    await line.trigger('pointerleave')
+    expect(document.body.querySelector('.task-tooltip')).toBeNull()
+
+    // 没截断的短标题不弹提示，免得挡视线。
+    Object.defineProperty(title, 'scrollWidth', { value: 100, configurable: true })
+    await line.trigger('pointerenter')
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    await nextTick()
+    expect(document.body.querySelector('.task-tooltip')).toBeNull()
+  })
+
+  it('keeps a pin slot in every row so titles share one left edge', () => {
+    const plain = store.add('普通任务', 'main')!
+    const pinned = store.add('置顶任务', 'main')!
+    store.pin(pinned.id)
+    const plainRow = mountRow(store.openTasks.find((item) => item.id === plain.id)!)
+    const pinnedRow = mountRow(store.openTasks.find((item) => item.id === pinned.id)!)
+    expect(plainRow.find('.task-row__pin-slot').exists()).toBe(true)
+    expect(plainRow.find('.task-row__pin').exists()).toBe(false)
+    expect(pinnedRow.find('.task-row__pin').exists()).toBe(true)
   })
 
   it('completes the task when the check is clicked', async () => {

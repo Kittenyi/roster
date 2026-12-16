@@ -422,8 +422,6 @@ kbd {
 .task-row.is-pinned {
   background: color-mix(in srgb, var(--accent) 4.5%, transparent);
   border-radius: 7px;
-  padding-left: 7px;
-  padding-right: 5px;
 }
 .task-row.is-pinned:hover { background: color-mix(in srgb, var(--accent) 7.5%, transparent); }
 .task-row.is-dragging {
@@ -459,9 +457,10 @@ kbd {
 
 .task-row__body { min-width: 0; flex: 1; }
 .task-row__title-line { min-width: 0; display: flex; align-items: center; gap: 7px; }
-.task-row__title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13.5px; line-height: 1.5; letter-spacing: .005em; }
+.task-row__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: 13.5px; line-height: 1.5; letter-spacing: .005em; }
 .task-row.is-completed .task-row__title { color: var(--faint); text-decoration: line-through; text-decoration-thickness: 1px; }
-.task-row__pin { flex: 0 0 auto; color: var(--accent); }
+.task-row__pin-slot { flex: 0 0 12px; width: 12px; height: 12px; display: inline-flex; align-items: center; justify-content: center; }
+.task-row__pin { color: var(--accent); }
 .task-row__repeat {
   flex: 0 0 auto;
   display: inline-flex;
@@ -1430,3 +1429,25 @@ body.is-reordering-tasks * {
 .today-status-tabs button.active span {
   color: var(--accent);
 }
+
+/* 截断标题的完整名称提示 */
+.task-tooltip {
+  position: fixed;
+  z-index: 90;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--paper);
+  box-shadow: var(--shadow-pop);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  line-height: 1.45;
+  letter-spacing: .01em;
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  animation: tooltip-in .12s ease-out;
+}
+@keyframes tooltip-in { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }

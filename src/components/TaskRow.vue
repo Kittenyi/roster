@@ -38,6 +38,11 @@ const menuTriggerRef = ref<HTMLElement | null>(null)
 const menuPopoverRef = ref<HTMLElement | null>(null)
 const menuStyle = ref<Record<string, string>>({})
 const rowRef = ref<HTMLElement | null>(null)
+const titleRef = ref<HTMLElement | null>(null)
+const tipEl = ref<HTMLElement | null>(null)
+const tipOpen = ref(false)
+const tipStyle = ref<Record<string, string>>({})
+let tipTimer = 0
 const dragging = ref(false)
 let justDraggedUntil = 0
 let cleanupDrag: (() => void) | null = null
@@ -121,8 +126,71 @@ watch(menuOpen, (open) => {
   }
 })
 
+/**
+ * 标题被省略号截断时，悬停显示完整名称。
+ *
+ * 不用原生 title：Tauri 的浮窗不是 key window，WebKit 不会弹系统 tooltip。
+ * 自己画一个，Teleport 到 body 并夹在视口内，长标题在浮窗里折行也能看全。
+ */
+function hideTip() {
+  if (tipTimer) {
+    window.clearTimeout(tipTimer)
+    tipTimer = 0
+  }
+  tipOpen.value = false
+}
+
+function scheduleTip() {
+  if (tipTimer) window.clearTimeout(tipTimer)
+  tipTimer = window.setTimeout(() => {
+    tipTimer = 0
+    void openTip()
+  }, 260)
+}
+
+async function openTip() {
+  if (editing.value) return
+  const el = titleRef.value
+  if (!el) return
+  // 没被截断就不打扰：整句本来就看得见。
+  if (el.scrollWidth <= el.clientWidth + 1) return
+  const rect = el.getBoundingClientRect()
+  const margin = 8
+  const maxWidth = Math.min(300, window.innerWidth - margin * 2)
+  tipStyle.value = { left: `${margin}px`, top: `${margin}px`, maxWidth: `${maxWidth}px`, visibility: 'hidden' }
+  tipOpen.value = true
+  await nextTick()
+  const tip = tipEl.value
+  if (!tip || !tipOpen.value) return
+  const width = tip.offsetWidth
+  const height = tip.offsetHeight
+  const above = rect.top - 6 - height >= margin
+  const top = above ? rect.top - 6 - height : Math.min(window.innerHeight - margin - height, rect.bottom + 6)
+  const left = Math.min(Math.max(rect.left, margin), Math.max(margin, window.innerWidth - margin - width))
+  tipStyle.value = {
+    left: `${Math.round(left)}px`,
+    top: `${Math.round(Math.max(margin, top))}px`,
+    maxWidth: `${maxWidth}px`,
+  }
+}
+
+watch([editing, menuOpen, dragging], hideTip)
+
+watch(tipOpen, (open) => {
+  if (open) {
+    window.addEventListener('scroll', hideTip, true)
+    window.addEventListener('resize', hideTip)
+  } else {
+    window.removeEventListener('scroll', hideTip, true)
+    window.removeEventListener('resize', hideTip)
+  }
+})
+
 onBeforeUnmount(() => {
+  hideTip()
   cleanupDrag?.()
+  window.removeEventListener('scroll', hideTip, true)
+  window.removeEventListener('resize', hideTip)
   window.removeEventListener('pointerdown', onOutsidePointerDown, true)
   window.removeEventListener('keydown', onMenuKeydown)
   window.removeEventListener('scroll', onViewportChange, true)
@@ -200,6 +268,7 @@ const CANCEL_MOVE_PX = 8
 const GHOST_HEIGHT = 26
 
 function onPointerDown(event: PointerEvent) {
+  hideTip()
   if (event.button !== 0) return
   if (editing.value || props.selectable) return
   if (props.task.bucket !== 'inbox' && props.task.bucket !== 'plan') return
@@ -502,9 +571,12 @@ function onRowClick(event: MouseEvent) {
         </div>
       </form>
       <template v-else>
-        <div class="task-row__title-line">
-          <Pin v-if="task.pinned" :size="12" class="task-row__pin" fill="currentColor" />
-          <span class="task-row__title">{{ task.text }}</span>
+        <div class="task-row__title-line" @pointerenter="scheduleTip" @pointerleave="hideTip">
+          <!-- 图钉槽位常驻：置顶与未置顶的任务文字从同一条竖线起排 -->
+          <span class="task-row__pin-slot" aria-hidden="true">
+            <Pin v-if="task.pinned" :size="12" class="task-row__pin" fill="currentColor" />
+          </span>
+          <span ref="titleRef" class="task-row__title">{{ task.text }}</span>
           <span v-if="task.repeat === 'daily'" class="task-row__repeat" title="每日固定：次日 00:00 自动回到待完成">
             <Repeat :size="10" />每天
           </span>
@@ -593,5 +665,9 @@ function onRowClick(event: MouseEvent) {
         </div>
       </template>
     </div>
+
+    <Teleport to="body">
+      <div v-if="tipOpen" ref="tipEl" class="task-tooltip" role="tooltip" :style="tipStyle">{{ task.text }}</div>
+    </Teleport>
   </article>
 </template>
