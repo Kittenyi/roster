@@ -6,6 +6,7 @@
  */
 
 import type { Prefs, Vault } from '@/core/schema'
+import { clampZoom } from '@/core/zoom'
 
 export const inDesktop = (): boolean => '__TAURI__' in window
 
@@ -130,6 +131,22 @@ export async function orbIme(active: boolean, alwaysOnTop = true): Promise<void>
   await call('orb_ime', { active, alwaysOnTop })
 }
 
+/** 原生页面缩放（WKWebView 的 pageZoom）：和浏览器缩放一样重排布局，固定定位元素不会错位。 */
+export async function setWindowZoom(label: string, zoom: number): Promise<void> {
+  if (!inDesktop()) return
+  await call('window_zoom', { label, zoom })
+}
+
+/**
+ * 浮窗悬停 + 按住 ⌘ 时，原生层会临时让非激活面板成为 key window（不激活 App），
+ * 这样 ⌘+ / ⌘- / ⌘0 才能落进浮窗的 WebView；松手或移开即归还。前端据此避免误收起面板。
+ */
+export async function onFloatingHoverKey(handler: (keyed: boolean) => void): Promise<() => void> {
+  if (!inDesktop()) return () => undefined
+  const { listen } = await import('@tauri-apps/api/event')
+  return listen<boolean>('floating://hover-key', (event) => handler(event.payload))
+}
+
 /* -------------------------------- 悬浮球几何 ------------------------------- */
 
 interface Rect {
@@ -152,16 +169,19 @@ function fitToScreen(rect: Rect, monitor: { position: { x: number; y: number }; 
   }
 }
 
-/** 面板 → 球：缩到 80×80，右下角对齐。返回收起前的面板尺寸。 */
-export async function orbCollapse(): Promise<{ width: number; height: number }> {
+/** 面板 → 球：缩到 80×80，右下角对齐。返回收起前的面板尺寸（CSS 像素，未乘缩放）。 */
+export async function orbCollapse(zoom = 1): Promise<{ width: number; height: number }> {
   if (!inDesktop()) return PANEL_FALLBACK
   const { appWindow, LogicalSize, PhysicalPosition } = await windowApi()
   if (appWindow.label !== 'floating') return PANEL_FALLBACK
 
+  const factor = clampZoom(zoom)
   const scale = await appWindow.scaleFactor()
   const panel = (await appWindow.innerSize()).toLogical(scale)
+  // 展开面板的窗口尺寸乘过缩放倍率，先换算回 CSS 像素再判断是不是已经收成球。
+  const css = { width: panel.width / factor, height: panel.height / factor }
   // 若窗口已经缩成 80×80（重复收到收起信号），原地不动并返回默认面板尺寸，绝不能把 80×80 记成面板尺寸。
-  if (panel.width < PANEL_MIN.width || panel.height < PANEL_MIN.height) {
+  if (css.width < PANEL_MIN.width || css.height < PANEL_MIN.height) {
     return { ...PANEL_FALLBACK }
   }
   const corner = await appWindow.outerPosition()
@@ -175,22 +195,23 @@ export async function orbCollapse(): Promise<{ width: number; height: number }> 
   await appWindow.setPosition(new PhysicalPosition(edgeX - orb, edgeY - orb))
   await appWindow.setResizable(false).catch(() => undefined)
 
-  return normalizePanelSize({ width: panel.width, height: panel.height })
+  return normalizePanelSize(css)
 }
 
 /** 球 → 面板：以球的右下角为基准还原，并保证整块面板落在屏幕内。 */
-export async function orbExpand(size: { width: number; height: number }): Promise<void> {
+export async function orbExpand(size: { width: number; height: number }, zoom = 1): Promise<void> {
   if (!inDesktop()) return
   const { appWindow, LogicalSize, PhysicalPosition, currentMonitor } = await windowApi()
   if (appWindow.label !== 'floating') return
 
   const safeSize = normalizePanelSize(size)
+  const factor = clampZoom(zoom)
   const scale = await appWindow.scaleFactor()
   const corner = await appWindow.outerPosition()
   const monitor = await currentMonitor().catch(() => null)
   const orb = Math.round(ORB_SIZE * scale)
-  const width = Math.round(safeSize.width * scale)
-  const height = Math.round(safeSize.height * scale)
+  const width = Math.round(safeSize.width * factor * scale)
+  const height = Math.round(safeSize.height * factor * scale)
 
   const target = fitToScreen(
     { x: corner.x + orb - width, y: corner.y + orb - height, width, height },
@@ -198,8 +219,69 @@ export async function orbExpand(size: { width: number; height: number }): Promis
   )
 
   await appWindow.setResizable(true).catch(() => undefined)
-  await appWindow.setSize(new LogicalSize(safeSize.width, safeSize.height))
+  await appWindow.setSize(new LogicalSize(safeSize.width * factor, safeSize.height * factor))
   await appWindow.setPosition(new PhysicalPosition(target.x, target.y))
+}
+
+/**
+ * 展开面板跟随界面缩放：窗口尺寸与 pageZoom 同比例放大，CSS 排版宽度保持不变，
+ * 所以放大只是整体变大，不会把标题挤到换行或截断；右下角锚点不动，面板不会漂走。
+ */
+export async function syncFloatingZoom(size: { width: number; height: number }, zoom: number): Promise<void> {
+  if (!inDesktop()) return
+  const { appWindow, LogicalSize, PhysicalPosition, currentMonitor } = await windowApi()
+  if (appWindow.label !== 'floating') return
+
+  const safeSize = normalizePanelSize(size)
+  const factor = clampZoom(zoom)
+  const scale = await appWindow.scaleFactor()
+  const origin = await appWindow.outerPosition()
+  const current = (await appWindow.innerSize()) as { width: number; height: number }
+  const monitor = await currentMonitor().catch(() => null)
+  const width = Math.round(safeSize.width * factor * scale)
+  const height = Math.round(safeSize.height * factor * scale)
+  const edgeX = origin.x + Math.round(current.width)
+  const edgeY = origin.y + Math.round(current.height)
+  const target = fitToScreen({ x: edgeX - width, y: edgeY - height, width, height }, monitor)
+
+  await appWindow.setResizable(true).catch(() => undefined)
+  await appWindow.setSize(new LogicalSize(safeSize.width * factor, safeSize.height * factor))
+  await appWindow.setPosition(new PhysicalPosition(target.x, target.y))
+}
+
+/** 快速记录窗口的基准尺寸（CSS 像素），与 tauri.conf.json 里的窗口配置一致。 */
+const CAPTURE_SIZE = { width: 600, height: 152 }
+
+/**
+ * 快速记录窗口跟随界面缩放：窗口与页面同比例放大并保持居中，
+ * 这样 160% 下卡片不会被固定高度裁掉，80% 下也不会空出一圈。
+ */
+export async function syncCaptureZoom(zoom: number): Promise<void> {
+  if (!inDesktop()) return
+  const { appWindow, LogicalSize, PhysicalPosition, currentMonitor } = await windowApi()
+  if (appWindow.label !== 'quick-capture') return
+
+  const factor = clampZoom(zoom)
+  const scale = await appWindow.scaleFactor()
+  const monitor = await currentMonitor().catch(() => null)
+  const width = Math.round(CAPTURE_SIZE.width * factor * scale)
+  const height = Math.round(CAPTURE_SIZE.height * factor * scale)
+  const target = fitToScreen(
+    monitor
+      ? {
+          x: monitor.position.x + Math.round((monitor.size.width - width) / 2),
+          y: monitor.position.y + Math.round((monitor.size.height - height) / 2),
+          width,
+          height,
+        }
+      : { x: 0, y: 0, width, height },
+    monitor,
+  )
+
+  await appWindow.setResizable(true).catch(() => undefined)
+  await appWindow.setSize(new LogicalSize(CAPTURE_SIZE.width * factor, CAPTURE_SIZE.height * factor))
+  await appWindow.setPosition(new PhysicalPosition(target.x, target.y))
+  await appWindow.setResizable(false).catch(() => undefined)
 }
 
 /* ---------------------------------- 事件 --------------------------------- */

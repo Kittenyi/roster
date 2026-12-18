@@ -23,6 +23,7 @@ import {
   type Weight,
 } from './schema'
 import type { Draft } from './parse'
+import { clampZoom } from './zoom'
 
 const LEGACY_BUCKET: Record<string, Bucket> = {
   inbox: 'inbox',
@@ -242,6 +243,8 @@ function normalizePrefs(value: unknown): Prefs {
     const upgraded = LEGACY_SHORTCUTS[current]
     if (upgraded) merged[key] = upgraded
   }
+  // 手改存档或旧版本没有这个字段时，把缩放收回合法档位。
+  merged.uiZoom = clampZoom(merged.uiZoom)
   return merged
 }
 

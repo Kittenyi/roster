@@ -295,6 +295,12 @@ mod macos {
     static HANDLE: std::sync::OnceLock<tauri::AppHandle> = std::sync::OnceLock::new();
     static PANEL_CLASS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     static IME_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// 悬停借键盘的状态机：0 = 空闲，1 = 借来的焦点（松手要还），2 = 不用动（本 App 已激活且浮窗已是 key，或焦点已就位）。
+    static HOVER_KEY_STATE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+    /// 悬停借键盘期间临时允许面板去掉 Nonactivating 掩码并成为 key/main，好接收 ⌘+ / ⌘- / ⌘0。
+    static HOVER_ACTIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// 借焦点前的前台 App pid，松手后原样还回去。
+    static HOVER_PREV_PID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
     /// NSWindowStyleMaskNonactivatingPanel：点浮窗时不激活整个 App，避免把全屏空间切回主桌面；
     /// 当输入框聚焦时临时摘除此标志并单窗口激活进程，让 macOS 中文拼音输入法候选框正常挂接。
@@ -309,7 +315,9 @@ mod macos {
     }
 
     extern "C" fn panel_can_become_main(_: &Object, _: Sel) -> BOOL {
-        if IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+        if IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+            || HOVER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+        {
             YES
         } else {
             NO
@@ -319,7 +327,9 @@ mod macos {
     extern "C" fn panel_set_style_mask(this: &mut Object, _: Sel, mask: u64) {
         use objc::{class, msg_send, sel, sel_impl};
         unsafe {
-            let masked = if IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            let borrowed = IME_ACTIVE.load(std::sync::atomic::Ordering::Relaxed)
+                || HOVER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed);
+            let masked = if borrowed {
                 mask & !NONACTIVATING_PANEL_MASK
             } else {
                 mask | NONACTIVATING_PANEL_MASK
@@ -396,6 +406,50 @@ mod macos {
             let _: () = msg_send![ns, setOpaque: NO];
             let _: () = msg_send![ns, setHasShadow: NO];
             let _: () = msg_send![ns, setBackgroundColor: clear];
+        }
+    }
+
+    /// 在窗口内容视图树里找 WKWebView（wry 把它挂在 WryWebViewParent 下面）。
+    unsafe fn find_webview(view: id, depth: u8) -> Option<id> {
+        use objc::{msg_send, sel, sel_impl};
+        if view.is_null() || depth > 6 {
+            return None;
+        }
+        let responds: BOOL = msg_send![view, respondsToSelector: sel!(setPageZoom:)];
+        if responds == YES {
+            return Some(view);
+        }
+        let subviews: id = msg_send![view, subviews];
+        if subviews.is_null() {
+            return None;
+        }
+        let count: usize = msg_send![subviews, count];
+        for index in 0..count {
+            let child: id = msg_send![subviews, objectAtIndex: index];
+            if let Some(found) = find_webview(child, depth + 1) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// 页面缩放（WKWebView pageZoom）。
+    ///
+    /// 不用 CSS zoom：原生 pageZoom 会按浏览器缩放那样重排布局，
+    /// getBoundingClientRect、fixed 定位的弹层和 Teleport 出去的提示框都不会错位。
+    pub fn set_page_zoom<R: Runtime>(window: &Window<R>, zoom: f64) {
+        use objc::{msg_send, sel, sel_impl};
+        let Ok(raw) = window.ns_window() else { return };
+        if raw.is_null() {
+            return;
+        }
+        unsafe {
+            let ns = raw as id;
+            let content: id = msg_send![ns, contentView];
+            if let Some(webview) = find_webview(content, 0) {
+                let factor = zoom.clamp(0.6, 2.0);
+                let _: () = msg_send![webview, setPageZoom: factor];
+            }
         }
     }
 
@@ -515,6 +569,155 @@ mod macos {
                         if !ctx.is_null() {
                             let _: () = msg_send![ctx, activate];
                         }
+                    }
+                }
+            }
+        });
+    }
+
+    /// 鼠标停在浮窗上按住 ⌘ 时，临时向系统借一下焦点（激活本 App、让浮窗成为 key），
+    /// 这样 ⌘+ / ⌘- / ⌘0 才会落进浮窗的 WebView；松手或移开立刻把焦点还给原来的 App。
+    ///
+    /// 非激活 NSPanel 即使自己是 key，只要 App 没激活，WindowServer 也不会把键盘事件送过来；
+    /// 所以这里只能短暂激活。只在 ⌘ 按下的那一下借，平时不抢前台输入。
+    pub fn watch_hover_zoom(app: tauri::AppHandle) {
+        std::thread::spawn(move || {
+            use objc::{class, msg_send, sel, sel_impl};
+            use std::sync::atomic::Ordering;
+            /// NSEventModifierFlagCommand
+            const CMD_MASK: u64 = 1 << 20;
+            const IDLE: u8 = 0;
+            const KEYED: u8 = 1;
+            const ALREADY_ACTIVE: u8 = 2;
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(16));
+                unsafe {
+                    let Some(window) = app.get_window("floating") else { continue };
+                    let Ok(raw) = window.ns_window() else { continue };
+                    if raw.is_null() {
+                        continue;
+                    }
+                    let ns = raw as *mut Object;
+                    let visible: BOOL = msg_send![ns, isVisible];
+                    let mut wanted = false;
+                    if visible == YES && !IME_ACTIVE.load(Ordering::Relaxed) {
+                        let flags: u64 = msg_send![class!(NSEvent), modifierFlags];
+                        if flags & CMD_MASK != 0 {
+                            let frame: NSRect = msg_send![ns, frame];
+                            let pt: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+                            wanted = pt.x >= frame.origin.x
+                                && pt.x <= frame.origin.x + frame.size.width
+                                && pt.y >= frame.origin.y
+                                && pt.y <= frame.origin.y + frame.size.height;
+                        }
+                    }
+                    let state = HOVER_KEY_STATE.load(Ordering::Relaxed);
+                    if wanted && state == IDLE {
+                        if HOVER_KEY_STATE
+                            .compare_exchange(IDLE, KEYED, Ordering::Relaxed, Ordering::Relaxed)
+                            .is_err()
+                        {
+                            continue;
+                        }
+                        let win = window.clone();
+                        let _ = window.run_on_main_thread(move || unsafe {
+                            let Ok(raw) = win.ns_window() else {
+                                HOVER_KEY_STATE.store(IDLE, Ordering::Relaxed);
+                                return;
+                            };
+                            if raw.is_null() {
+                                HOVER_KEY_STATE.store(IDLE, Ordering::Relaxed);
+                                return;
+                            }
+                            let ns = raw as *mut Object;
+                            let ns_app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
+                            let active: BOOL = msg_send![ns_app, isActive];
+                            let is_key: BOOL = msg_send![ns, isKeyWindow];
+                            if active == YES && is_key == YES {
+                                // 本 App 已激活且浮窗本来就是 key window；把第一响应者明确指到 WebView，
+                                // 否则点过浮窗后焦点可能不在 WebView 上，⌘+ 会收不到。
+                                let content: id = msg_send![ns, contentView];
+                                if let Some(webview) = find_webview(content, 0) {
+                                    let _: BOOL = msg_send![ns, makeFirstResponder: webview];
+                                }
+                                HOVER_KEY_STATE.store(ALREADY_ACTIVE, Ordering::Relaxed);
+                                return;
+                            }
+                            if active == NO {
+                                // 记下当前前台 App，松手后还回去。
+                                let workspace: *mut Object =
+                                    msg_send![class!(NSWorkspace), sharedWorkspace];
+                                let front: *mut Object = msg_send![workspace, frontmostApplication];
+                                if !front.is_null() {
+                                    let pid: i32 = msg_send![front, processIdentifier];
+                                    let me: *mut Object =
+                                        msg_send![class!(NSRunningApplication), currentApplication];
+                                    let self_pid: i32 = if me.is_null() {
+                                        0
+                                    } else {
+                                        msg_send![me, processIdentifier]
+                                    };
+                                    if pid != self_pid {
+                                        HOVER_PREV_PID.store(pid, Ordering::Relaxed);
+                                    }
+                                }
+                            }
+                            HOVER_ACTIVE.store(true, Ordering::Relaxed);
+                            let mask: u64 = msg_send![ns, styleMask];
+                            let _: () = msg_send![ns, setStyleMask: mask & !NONACTIVATING_PANEL_MASK];
+                            let _: () = msg_send![ns, makeKeyAndOrderFront: nil];
+                            let _: () = msg_send![ns, makeMainWindow];
+                            if active == NO {
+                                let running_app: *mut Object =
+                                    msg_send![class!(NSRunningApplication), currentApplication];
+                                if !running_app.is_null() {
+                                    let _: BOOL = msg_send![
+                                        running_app,
+                                        activateWithOptions: NS_APP_ACTIVATE_IGNORING_OTHER_APPS
+                                    ];
+                                }
+                            }
+                            let content: id = msg_send![ns, contentView];
+                            if let Some(webview) = find_webview(content, 0) {
+                                let _: BOOL = msg_send![ns, makeFirstResponder: webview];
+                            }
+                            let _: () = msg_send![ns, makeKeyWindow];
+                            let _ = win.emit("floating://hover-key", true);
+                        });
+                    } else if !wanted && state != IDLE {
+                        let prev = HOVER_KEY_STATE.swap(IDLE, Ordering::Relaxed);
+                        if prev != KEYED {
+                            continue;
+                        }
+                        let win = window.clone();
+                        let _ = window.run_on_main_thread(move || unsafe {
+                            let Ok(raw) = win.ns_window() else { return };
+                            if raw.is_null() {
+                                return;
+                            }
+                            let ns = raw as *mut Object;
+                            let prev_pid = HOVER_PREV_PID.swap(0, Ordering::Relaxed);
+                            HOVER_ACTIVE.store(false, Ordering::Relaxed);
+                            // 正在输入中文时面板自己就是 key/main，不能再把它降下来。
+                            if !IME_ACTIVE.load(Ordering::Relaxed) {
+                                let mask: u64 = msg_send![ns, styleMask];
+                                let _: () = msg_send![ns, setStyleMask: mask | NONACTIVATING_PANEL_MASK];
+                                let _: () = msg_send![ns, resignKeyWindow];
+                            }
+                            if prev_pid > 0 {
+                                let prev_app: *mut Object = msg_send![
+                                    class!(NSRunningApplication),
+                                    runningApplicationWithProcessIdentifier: prev_pid
+                                ];
+                                if !prev_app.is_null() {
+                                    let _: BOOL = msg_send![
+                                        prev_app,
+                                        activateWithOptions: NS_APP_ACTIVATE_IGNORING_OTHER_APPS
+                                    ];
+                                }
+                            }
+                            let _ = win.emit("floating://hover-key", false);
+                        });
                     }
                 }
             }
@@ -746,6 +949,21 @@ fn orb_ime(app: AppHandle, active: bool, always_on_top: Option<bool>) -> Result<
 }
 
 #[tauri::command]
+fn window_zoom(app: AppHandle, label: String, zoom: f64) -> Result<(), String> {
+    if !matches!(label.as_str(), "main" | "quick-capture" | "floating") {
+        return Err("不允许的窗口名称".into());
+    }
+    let window = app
+        .get_window(&label)
+        .ok_or_else(|| format!("窗口不存在：{label}"))?;
+    #[cfg(target_os = "macos")]
+    macos::set_page_zoom(&window, zoom);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (&window, zoom);
+    Ok(())
+}
+
+#[tauri::command]
 fn desktop_apply(app: AppHandle, prefs: DesktopPrefs) -> Result<(), String> {
     if let Some(window) = app.get_window("floating") {
         #[cfg(target_os = "macos")]
@@ -819,6 +1037,7 @@ fn main() {
             {
                 macos::install_reopen(&handle);
                 macos::watch_outside_clicks(handle.clone());
+                macos::watch_hover_zoom(handle.clone());
                 if let Some(capture) = handle.get_window("quick-capture") {
                     macos::strip_chrome(&capture);
                 }
@@ -852,6 +1071,7 @@ fn main() {
             orb_pinned,
             orb_opacity,
             orb_ime,
+            window_zoom,
             desktop_apply
         ])
         .build(tauri::generate_context!())

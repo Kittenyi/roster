@@ -19,6 +19,7 @@ import {
   trashTasks,
 } from '@/core/select'
 import type { Bucket, Origin, Prefs, Repeat, TaskRecord, Vault, Weight } from '@/core/schema'
+import { clampZoom } from '@/core/zoom'
 import { archiveSettled, emptyVault, isLegacyArchive, purgeExpiredTrash, readVault, rollDailyTasks } from '@/core/vault'
 import {
   applyDesktop,
@@ -321,6 +322,13 @@ export const useTodoStore = defineStore('todo', () => {
     await persistNow()
   }
 
+  /** 只改缩放：不动桌面层（不重绑热键），照样走落盘与跨窗口广播。 */
+  function setZoom(value: number) {
+    const next = clampZoom(value)
+    if (next === vault.value.prefs.uiZoom) return
+    dispatch({ type: 'prefs', patch: { uiZoom: next } })
+  }
+
   function setPrefs(patch: Partial<Prefs>) {
     dispatch({ type: 'prefs', patch })
     // 把保留期调短时，已经超期的不该再留在回收站里。
@@ -385,6 +393,7 @@ export const useTodoStore = defineStore('todo', () => {
     clearTrash,
     undo,
     dismissUndoBanner,
+    setZoom,
     setPrefs,
     exportData,
     importData,

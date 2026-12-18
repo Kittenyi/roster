@@ -96,6 +96,8 @@ export interface Prefs {
   theme: 'system' | 'light' | 'dark'
   accentColor: string
   draftRecovery: boolean
+  /** 界面缩放倍率，1 = 100%；⌘+ / ⌘- / ⌘0 调整，范围见 core/zoom.ts。 */
+  uiZoom: number
 }
 
 /** 落盘时的完整信封。 */
@@ -127,6 +129,7 @@ export const PREF_DEFAULTS: Prefs = {
   theme: 'system',
   accentColor: '#b5432a',
   draftRecovery: true,
+  uiZoom: 1,
 }
 
 const EPOCH = new Date(0).toISOString()

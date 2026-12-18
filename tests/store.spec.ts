@@ -156,3 +156,20 @@ describe('bulk delete and trash retention', () => {
     expect(store.openTasks).toHaveLength(2)
   })
 })
+
+describe('setZoom', () => {
+  it('stores the clamped zoom without touching other preferences', async () => {
+    const store = useTodoStore()
+    await store.initialize()
+    const before = { ...store.prefs }
+    store.setZoom(1.2)
+    expect(store.prefs.uiZoom).toBe(1.2)
+    expect(store.prefs.quickCaptureShortcut).toBe(before.quickCaptureShortcut)
+    store.setZoom(99)
+    expect(store.prefs.uiZoom).toBe(1.6)
+    store.setZoom(0.1)
+    expect(store.prefs.uiZoom).toBe(0.8)
+    // 等去抖落盘跑完，避免定时器在测试环境拆掉后才触发。
+    await new Promise((resolve) => setTimeout(resolve, 400))
+  })
+})

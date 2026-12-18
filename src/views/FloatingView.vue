@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { AppWindow, ChevronDown, Contrast, Lock, Minus, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
-import { beginWindowDrag, inDesktop, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbIme, orbOpacity, orbPassthrough, revealWindow } from '@/services/bridge'
+import { beginWindowDrag, inDesktop, onFloatingHoverKey, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbIme, orbOpacity, orbPassthrough, revealWindow, setWindowZoom, syncFloatingZoom } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
@@ -16,6 +16,9 @@ let expanding = false
 let collapsing = false
 let stopFocusWatch: (() => void) | null = null
 let stopOutsideWatch: (() => void) | null = null
+let stopHoverKeyWatch: (() => void) | null = null
+let hoverKeyed = false
+let hoverKeyedUntil = 0
 let imeActive = false
 let imeSwitchingUntil = 0
 let blurTimer: number | undefined
@@ -89,7 +92,9 @@ async function expand() {
   orb.value = false
   await nextTick()
   try {
-    await orbExpand(expandedSize.value)
+    const zoom = store.prefs.uiZoom
+    await orbExpand(expandedSize.value, zoom)
+    await setWindowZoom('floating', zoom).catch(() => {})
   } finally {
     window.setTimeout(() => { expanding = false }, 220)
   }
@@ -112,7 +117,9 @@ async function collapseToOrb() {
   opacityOpen.value = false
   orb.value = true
   try {
-    const measured = await orbCollapse()
+    // 先退回 100%，球体才不会被放大后的页面裁掉。
+    await setWindowZoom('floating', 1).catch(() => {})
+    const measured = await orbCollapse(store.prefs.uiZoom)
     if (measured.width >= 260 && measured.height >= 320) {
       expandedSize.value = measured
     }
@@ -131,12 +138,36 @@ function onKeydown(event: KeyboardEvent) {
   store.undo()
 }
 
+/**
+ * 悬浮球固定 80×80 不缩放；展开面板时窗口尺寸与页面缩放同比例变化，
+ * 排版宽度不变，放大只是整体变大，不会挤到换行或截断。
+ */
+async function syncZoom() {
+  if (!inDesktop()) return
+  if (orb.value) {
+    await setWindowZoom('floating', 1).catch(() => {})
+    return
+  }
+  const zoom = store.prefs.uiZoom
+  await syncFloatingZoom(expandedSize.value, zoom).catch(() => {})
+  await setWindowZoom('floating', zoom).catch(() => {})
+}
+
+watch(() => store.prefs.uiZoom, syncZoom)
+
 onMounted(async () => {
+  syncZoom()
   document.addEventListener('keydown', onKeydown)
   document.addEventListener('focusin', onFocusIn)
   document.addEventListener('focusout', onFocusOut)
+  stopHoverKeyWatch = await onFloatingHoverKey((keyed) => {
+    hoverKeyed = keyed
+    if (!keyed) hoverKeyedUntil = Date.now() + 300
+  })
   stopFocusWatch = await onWindowFocus((focused) => {
     if (!focused && !orb.value && !expanding) {
+      // 悬停按 ⌘ 触发的临时 key window 只是借键盘，松手归还时不能把面板当成失焦收起。
+      if (hoverKeyed || Date.now() < hoverKeyedUntil) return
       if (Date.now() < imeSwitchingUntil) return
       window.setTimeout(() => {
         if (Date.now() < imeSwitchingUntil || document.hasFocus()) return
@@ -158,6 +189,7 @@ onUnmounted(() => {
   document.removeEventListener('focusout', onFocusOut)
   stopFocusWatch?.()
   stopOutsideWatch?.()
+  stopHoverKeyWatch?.()
 })
 
 function setOpacity(value: number) {
