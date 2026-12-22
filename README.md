@@ -171,6 +171,6 @@ npx tauri build
 ## 开源协议
 
 本项目基于 [GNU General Public License v3.0](./LICENSE) 协议开源。你可以自由使用、学习与修改代码；
-若基于本项目进行二次分发或衍生作品发布，需同样遵循 GPL-3.0 协议开放源代码并保留原作者版权声明。
+若基于本项目进行二次分发或衍生作品发布，需同样遵循 MIT 协议开放源代码并保留原作者版权声明。
 
 欢迎阅读 [CONTRIBUTING.md](./CONTRIBUTING.md) 参与贡献。
