@@ -11,6 +11,8 @@ macOS 桌面应用，本地优先：不登录、不联网、不上传，数据�
 
 > 册，是名册的册。每天该做的几件事，记在一本册子上，做完就划掉。
 
+[看全屏工作时怎么记一条待办](https://royi.one/skills/roster/) · [最新安装包](https://github.com/Kittenyi/roster/releases/latest)
+
 ## 下载与安装
 
 ### 方式一：Homebrew（推荐，支持一键更新）
