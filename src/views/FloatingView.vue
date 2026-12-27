@@ -1,12 +1,20 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { AppWindow, ChevronDown, Contrast, Lock, Minus, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
+import { AppWindow, ChevronDown, Contrast, Lock, Minus, Moon, Sun, MoreHorizontal, Plus, Undo2, Unlock } from 'lucide-vue-next'
 import QuickAdd from '@/components/QuickAdd.vue'
 import TaskRow from '@/components/TaskRow.vue'
 import { beginWindowDrag, inDesktop, onFloatingHoverKey, onFloatingOutsideClick, onWindowFocus, orbCollapse, orbExpand, orbIme, orbOpacity, orbPassthrough, revealWindow, setWindowZoom, syncFloatingZoom } from '@/services/bridge'
 import { useTodoStore } from '@/store/todo'
 
 const store = useTodoStore()
+const appearance = window.matchMedia?.('(prefers-color-scheme: dark)')
+const systemDark = ref(appearance?.matches ?? false)
+const trackSystem = () => { systemDark.value = appearance?.matches ?? false }
+const dark = computed(() => store.prefs.theme === 'system' ? systemDark.value : store.prefs.theme === 'dark')
+const themeAction = computed(() => dark.value ? '切换到白天模式' : '切换到夜间模式')
+function toggleTheme() {
+  store.dispatch({ type: 'prefs', patch: { theme: dark.value ? 'light' : 'dark' } })
+}
 const orb = ref(true)
 const adding = ref(false)
 const menuOpen = ref(false)
@@ -156,6 +164,7 @@ async function syncZoom() {
 watch(() => store.prefs.uiZoom, syncZoom)
 
 onMounted(async () => {
+  appearance?.addEventListener('change', trackSystem)
   syncZoom()
   document.addEventListener('keydown', onKeydown)
   document.addEventListener('focusin', onFocusIn)
@@ -183,6 +192,7 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
+  appearance?.removeEventListener('change', trackSystem)
   if (blurTimer !== undefined) window.clearTimeout(blurTimer)
   document.removeEventListener('keydown', onKeydown)
   document.removeEventListener('focusin', onFocusIn)
@@ -292,10 +302,13 @@ function onOrbClick(event: MouseEvent) {
           <button
             type="button"
             class="floating-logo"
-            title="收起为悬浮球"
-            aria-label="收起为悬浮球"
-            @click="collapseToOrb"
-          >册</button>
+            :title="themeAction"
+            :aria-label="themeAction"
+            @click="toggleTheme"
+          >
+            <Sun v-if="dark" :size="13" :stroke-width="2" />
+            <Moon v-else :size="12" fill="currentColor" />
+          </button>
           <div>
             <strong>今天</strong>
             <small>{{ headline }}</small>

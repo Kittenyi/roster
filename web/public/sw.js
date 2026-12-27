@@ -1,5 +1,5 @@
-const version='roster-1.4.0-v2'
-const files=['','index.css','app.js','icon.png','manifest.webmanifest'].map(f=>'/roster/'+f)
+const version='roster-1.4.1-v1'
+const files=['','index.css','app.js','ce-180.png','ce-192.png','ce-512.png','manifest.webmanifest'].map(f=>'/roster/'+f)
 self.addEventListener('install',e=>e.waitUntil(caches.open(version).then(c=>c.addAll(files)).then(()=>self.skipWaiting())))
 self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()))
 self.addEventListener('fetch',e=>{
