@@ -2512,13 +2512,14 @@ dependencies = [
 
 [[package]]
 name = "roster"
-version = "1.3.2"
+version = "1.4.0"
 dependencies = [
  "chrono",
  "cocoa",
  "objc",
  "serde",
  "serde_json",
+ "sha2",
  "single-instance",
  "tauri",
  "tauri-build",

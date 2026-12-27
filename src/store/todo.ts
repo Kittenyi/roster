@@ -164,6 +164,51 @@ export const useTodoStore = defineStore('todo', () => {
     localStorage.setItem(CACHE_KEY, JSON.stringify(vault.value))
   }
 
+  let importing = false
+  async function importAgentTasks() {
+    if (importing || saveTimer || !ready.value) return
+    importing = true
+    try {
+      const { invoke } = await import('@tauri-apps/api/tauri')
+      type Batch = { key: string; batch: { day: string; tasks: string[] } }
+      const request = await invoke<Batch | null>('agent_queue', { ack: null })
+      if (!request || saveTimer) return
+      const { key, batch } = request
+      if (!Array.isArray(batch.tasks) || !batch.tasks.length || batch.tasks.length > 50 ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(batch.day)) return
+      const disk = await readVaultFromDisk()
+      if (saveTimer || (!disk && error.value)) return
+      let next = disk ? readVault(disk) : vault.value
+      for (const [i, raw] of [...batch.tasks.entries()].reverse()) {
+        const id = 'agent-' + key + '-' + i
+        if (next.tasks.some(t => t.id === id)) continue
+        const draft = readDraft(raw, new Date(batch.day + 'T12:00:00'))
+        if (!draft.text) draft.text = raw
+        const added = reduce(next, { type: 'add', draft, origin: 'capture', day: batch.day })
+        if (added === next) throw new Error('无效的任务')
+        added.tasks[added.tasks.length - 1].id = id
+        next = added
+      }
+      undoStack.value = []
+      dismissUndoBanner()
+      vault.value = next
+      await persistNow()
+      await invoke('agent_queue', { ack: key })
+    } catch (cause) {
+      console.error('册同步失败', cause)
+    } finally {
+      importing = false
+    }
+  }
+
+  async function applyCloud(tasks: TaskRecord[]) {
+    if (saveTimer || importing) throw Error("正在保存本地更改")
+    undoStack.value = []
+    dismissUndoBanner()
+    vault.value = { ...vault.value, tasks }
+    await persistNow()
+  }
+
   function schedulePersist() {
     cacheLocally()
     if (saveTimer) clearTimeout(saveTimer)
@@ -373,6 +418,8 @@ export const useTodoStore = defineStore('todo', () => {
     openTodayCount,
     initialize,
     reloadFromDisk,
+    importAgentTasks,
+    applyCloud,
     persistNow,
     dispatch,
     add,

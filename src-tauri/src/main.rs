@@ -822,6 +822,26 @@ mod macos {
 /* -------------------------------- 命令接口 ------------------------------- */
 
 #[tauri::command]
+fn agent_queue(app: AppHandle, ack: Option<String>) -> Result<Option<Value>, String> {
+    let dir = app_dir(&app)?.join("agent-inbox");
+    if !dir.exists() { return Ok(None); }
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())?.flatten() {
+        let path = entry.path();
+        let Some(key) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if path.extension().and_then(|s| s.to_str()) != Some("json")
+            || key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()) { continue; }
+        if let Some(ref id) = ack {
+            if key == id { fs::remove_file(path).map_err(|e| e.to_string())?; }
+            continue;
+        }
+        let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+        let Ok(batch) = serde_json::from_slice::<Value>(&bytes) else { continue };
+        return Ok(Some(serde_json::json!({"key":key,"batch":batch})));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
 fn vault_read(app: AppHandle) -> Result<Option<Value>, String> {
     let path = vault_path(&app)?;
     if path.exists() {
@@ -994,7 +1014,9 @@ fn tray() -> SystemTray {
     SystemTray::new().with_menu(menu)
 }
 
+mod agent;
 fn main() {
+    if agent::cli() { return; }
     // 锁必须放在用户可写目录：LaunchServices 启动应用时工作目录是 `/`。
     let lock_path = std::env::temp_dir().join("one.royi.roster.lock");
     let guard = single_instance::SingleInstance::new(lock_path.to_string_lossy().as_ref())
@@ -1060,6 +1082,8 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            agent_queue,
+            agent::install_roster,
             vault_read,
             vault_write,
             vault_snapshot,

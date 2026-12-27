@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SyncPanel from "./SyncPanel.vue"
 import { ref } from 'vue'
 import { Check, Database, Download, Keyboard, MonitorUp, Palette, Save, Upload } from 'lucide-vue-next'
 import type { Prefs } from '@/core/schema'
@@ -48,6 +49,7 @@ function changeOpacity(value: number) {
 
 <template>
   <div class="settings-panel">
+    <SyncPanel />
     <section class="settings-card">
       <div class="settings-card__heading">
         <MonitorUp :size="17" />
@@ -125,7 +127,7 @@ function changeOpacity(value: number) {
           <Upload :size="14" />{{ activeDataAction === 'import' ? '导入中…' : '导入 JSON' }}
         </button>
       </div>
-      <p class="settings-footnote">册 · 数据只保存在本机应用数据目录，导出格式为可读 JSON。</p>
+      <p class="settings-footnote">册 · 数据默认保存在本机应用数据目录，导出格式为可读 JSON。</p>
     </section>
 
     <Transition name="toast">

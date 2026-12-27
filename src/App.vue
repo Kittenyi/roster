@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { sync } from "@/services/sync"
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import MainView from '@/views/MainView.vue'
 import FloatingView from '@/views/FloatingView.vue'
@@ -53,6 +54,13 @@ onMounted(async () => {
   label.value = await windowLabel()
   document.documentElement.dataset.window = label.value
   await store.initialize()
+  if (inDesktop() && label.value === 'main') {
+    void sync()
+    const cloudTimer = setInterval(() => void sync(), 15000)
+    window.addEventListener("pagehide", () => clearInterval(cloudTimer), { once: true })
+    const timer = setInterval(store.importAgentTasks, 2500)
+    window.addEventListener('pagehide', () => clearInterval(timer), { once: true })
+  }
   applyTheme()
   applyZoom()
   window.addEventListener('keydown', onZoomKeydown, true)

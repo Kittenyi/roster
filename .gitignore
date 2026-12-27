@@ -8,3 +8,5 @@ src-tauri/target/
 docs/articles/
 docs/*.md
 scripts/
+mobile-dist/
+.gemini-task/
