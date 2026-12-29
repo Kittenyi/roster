@@ -17,6 +17,8 @@ macOS 桌面应用，本地优先：不登录、不联网、不上传，数据�
 
 ### 方式一：Homebrew（推荐，支持一键更新）
 
+安装和更新使用 [册 Roster 的 Homebrew Tap](https://github.com/Kittenyi/homebrew-tap)。
+
 ```bash
 brew install --cask kittenyi/tap/roster
 ```
